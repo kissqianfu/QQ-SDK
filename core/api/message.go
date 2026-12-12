@@ -119,6 +119,16 @@ func (c *Client) Recall(ctx context.Context, target Target, msgID string) error 
 	return c.requestJSON(ctx, http.MethodDelete, path, nil, "recall message "+msgID, nil)
 }
 
+// InputNotify 的协议取值（未导出 wire 值；msgType() 只管普通消息，这里单独成组）。
+const (
+	// msgTypeInputNotify 是"正在输入"状态消息的 msg_type。
+	msgTypeInputNotify = 6
+	// inputNotifyTyping 是 input_notify.input_type 的取值（正在输入）。
+	inputNotifyTyping = 1
+	// defaultInputSeconds 是平台的默认/上限输入时长（秒）。
+	defaultInputSeconds = 60
+)
+
 // InputNotify 发送"正在输入"状态（仅单聊）；必须带被动回复锚点 msgID。
 // seconds 取值 1~60，0 表示按平台默认 60 秒；msgSeq 为 0 时按 1 处理。
 func (c *Client) InputNotify(ctx context.Context, userOpenID, msgID string, msgSeq, seconds int) error {
@@ -129,18 +139,18 @@ func (c *Client) InputNotify(ctx context.Context, userOpenID, msgID string, msgS
 		return fmt.Errorf("api: input_notify 必须带被动回复 msg_id")
 	}
 	if seconds <= 0 {
-		seconds = 60
+		seconds = defaultInputSeconds
 	}
-	if seconds > 60 {
+	if seconds > defaultInputSeconds {
 		return fmt.Errorf("api: input_second 最长 60 秒（当前 %d）", seconds)
 	}
 	if msgSeq <= 0 {
 		msgSeq = 1
 	}
 	body := map[string]any{
-		"msg_type": 6,
+		"msg_type": msgTypeInputNotify,
 		"input_notify": map[string]any{
-			"input_type":   1,
+			"input_type":   inputNotifyTyping,
 			"input_second": seconds,
 		},
 		"msg_id":  msgID,
