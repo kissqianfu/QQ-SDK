@@ -68,6 +68,46 @@ func TestSendReplyFallsBackOnAnchorRejected(t *testing.T) {
 	}
 }
 
+func TestSendReplyFallsBackOnEventIDLimitExceeded(t *testing.T) {
+	// 40034027 是 event_id 次数超限：IsExpired 覆盖它，降级链应换到 msg_id 重试。
+	var calls int32
+	var bodies []map[string]any
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app/getAppAccessToken":
+			writeJSON(w, 200, `{"access_token":"tok","expires_in":7200}`)
+		default:
+			n := atomic.AddInt32(&calls, 1)
+			var b map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			bodies = append(bodies, b)
+			if n == 1 {
+				writeJSON(w, 400, `{"err_code":40034027,"message":"event_id reply limit exceeded"}`)
+				return
+			}
+			writeJSON(w, 200, `{"id":"m-ok","timestamp":"2026-07-21T10:30:00+08:00"}`)
+		}
+	})
+	c := newClient(t, srv, token.NewMemory())
+
+	res, err := c.SendReply(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
+		anchorTestEvent(),
+		func() *send.Message { return send.Markdown("收到") },
+		ReplyOptions{Seq: send.NewMemorySeq()})
+	if err != nil {
+		t.Fatalf("SendReply() error = %v", err)
+	}
+	if res == nil || res.ID != "m-ok" {
+		t.Fatalf("res = %+v", res)
+	}
+	if got := atomic.LoadInt32(&calls); got != 2 {
+		t.Fatalf("calls = %d, want 2（event_id 次数超限后应降级一次）", got)
+	}
+	if bodies[1]["msg_id"] != "btn-msg" {
+		t.Fatalf("第 2 次应降级到按钮消息 msg_id: %+v", bodies[1])
+	}
+}
+
 func TestSendReplyDuplicateCountsAsSuccess(t *testing.T) {
 	var calls int32
 	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {

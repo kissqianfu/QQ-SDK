@@ -62,7 +62,8 @@ func (c *Client) SendReply(ctx context.Context, target Target, ev *event.Event, 
 			// 同一锚点 + msg_seq 已发送成功：视为成功，绝不能换锚点重发。
 			return &Result{}, nil
 		}
-		if ae.IsAnchorRejected() {
+		// IsExpired 覆盖锚点被拒全集与 event_id 次数超限（40034027），两者都应换锚点重试。
+		if ae.IsExpired() {
 			rejected = append(rejected, fmt.Errorf("锚点 %s 被拒: %w", a, err))
 			continue
 		}
