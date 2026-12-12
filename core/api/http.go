@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"net/http"
 	"strconv"
@@ -173,8 +174,12 @@ func (c *Client) reauth(ctx context.Context) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if derr := d.Delete(ctx); derr != nil && c.log != nil {
-		c.log.Warn("qqbot api token 失效失败", "err", derr)
+	if derr := d.Delete(ctx); derr != nil {
+		// 缓存没删掉时 Token 会命中旧 token，重发只会再次 401，按换票失败处理。
+		if c.log != nil {
+			c.log.Warn("qqbot api token 失效失败", "err", derr)
+		}
+		return "", false
 	}
 	newTok, terr := c.Token(ctx)
 	if terr != nil {
@@ -241,9 +246,6 @@ func (c *Client) once(ctx context.Context, method, url, tok string, payload []by
 	return &httpResult{status: resp.StatusCode, body: body, retryAfter: parseRetryAfterLimit(resp.Header.Get("Retry-After"), c.maxRetryAfter)}, nil
 }
 
-// maxRetryAfterSeconds 是 Retry-After 可接受的最大秒数（约 31 年），超出视为异常值取配置上限。
-const maxRetryAfterSeconds = int64(1) << 40
-
 // parseRetryAfterLimit 解析 Retry-After（秒数与 HTTP-date 两种形态都支持）；非法返回 0。
 func parseRetryAfterLimit(raw string, max time.Duration) time.Duration {
 	raw = strings.TrimSpace(raw)
@@ -255,8 +257,8 @@ func parseRetryAfterLimit(raw string, max time.Duration) time.Duration {
 		if sec <= 0 {
 			return 0
 		}
-		// 秒数大到无法用 Duration 表示时直接取上限。
-		if sec > maxRetryAfterSeconds {
+		// 秒数大到 Duration 乘积会溢出为负时直接取上限（防止负 delay 反而加速重试）。
+		if sec > int64(math.MaxInt64)/int64(time.Second) {
 			if max > 0 {
 				return max
 			}

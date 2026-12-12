@@ -117,3 +117,14 @@ func TestRetryAfterCappedByConfig(t *testing.T) {
 		t.Fatalf("sleeps = %v, want [5s]（Retry-After 120s 被上限截断）", sleeps)
 	}
 }
+
+// Retry-After 秒数超出 Duration 可表示范围时不得溢出为负 delay，应取配置上限。
+func TestParseRetryAfterOverflowTakesMax(t *testing.T) {
+	got := parseRetryAfterLimit("9999999999999", 30*time.Second)
+	if got != 30*time.Second {
+		t.Fatalf("parseRetryAfterLimit(\"9999999999999\", 30s) = %v, want 30s 且不为负", got)
+	}
+	if got := parseRetryAfterLimit("9999999999999", 0); got != 0 {
+		t.Fatalf("max=0 时 = %v, want 0", got)
+	}
+}

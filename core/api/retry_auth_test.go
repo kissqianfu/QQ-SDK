@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -220,5 +221,39 @@ func TestUnauthorizedWithoutDeleterReturnsError(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&msgCalls); got != 1 {
 		t.Fatalf("msg calls = %d, want 1（无 Deleter 不重试）", got)
+	}
+}
+
+// failDeleteStore 是 Delete 必失败的 TokenStore（模拟缓存删除失败）。
+type failDeleteStore struct {
+	*token.Memory
+}
+
+func (failDeleteStore) Delete(context.Context) error { return errors.New("delete boom") }
+
+// Delete 失败时不得命中旧 token 重发请求：reauth 返回 false，按原 401 错误返回。
+func TestReauthDeleteFailureDoesNotResend(t *testing.T) {
+	var msgCalls, tokenCalls int32
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app/getAppAccessToken":
+			atomic.AddInt32(&tokenCalls, 1)
+			writeJSON(w, 200, `{"access_token":"tok","expires_in":7200}`)
+		default:
+			atomic.AddInt32(&msgCalls, 1)
+			writeJSON(w, 401, `{"err_code":11244,"message":"token invalid"}`)
+		}
+	})
+	c := newClient(t, srv, &failDeleteStore{token.NewMemory()})
+	_, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
+		send.Text("hi").ReplyTo("msg-1", 1))
+	if err == nil {
+		t.Fatal("Send() error = nil, want 401 error")
+	}
+	if got := atomic.LoadInt32(&msgCalls); got != 1 {
+		t.Fatalf("业务请求 %d 次, want 1（Delete 失败不重发）", got)
+	}
+	if got := atomic.LoadInt32(&tokenCalls); got != 1 {
+		t.Fatalf("token 刷新 %d 次, want 1（未重取 token）", got)
 	}
 }
