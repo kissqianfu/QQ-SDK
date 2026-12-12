@@ -142,9 +142,10 @@ func TestSetGroupMemberMute(t *testing.T) {
 	if err := c.SetGroupMemberMute(context.Background(), "g1", ops); err == nil {
 		t.Fatal("超过 20 条应该报错")
 	}
-	// 超过 30 天的到期时间本地拒绝。
+	// 超过 30 天的到期时间本地拒绝（相对当前时间生成，避免写死的时间戳随时间失效）。
+	tooLate := time.Now().Add(31 * 24 * time.Hour).Format(time.RFC3339)
 	if err := c.SetGroupMemberMute(context.Background(), "g1", []MemberMuteOp{{
-		Op: MuteOpAdd, MemberOpenID: "m1", MuteExpireAt: "2027-01-01T00:00:00+08:00",
+		Op: MuteOpAdd, MemberOpenID: "m1", MuteExpireAt: tooLate,
 	}}); err == nil {
 		t.Fatal("超过 30 天应该报错")
 	}
