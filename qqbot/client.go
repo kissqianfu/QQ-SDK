@@ -158,7 +158,7 @@ func (c *Client) Close() error {
 	if !running {
 		c.finalize()
 	}
-	<-c.done // 等 finalize 完成（含 webhook handler 排空、events 关闭）
-	_ = c.api.Close()
+	<-c.done          // 等 finalize 完成（含 webhook handler 排空、events 关闭）
+	_ = c.api.Close() // Close 只关空闲连接，无有意义的错误可返回
 	return nil
 }

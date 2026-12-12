@@ -158,6 +158,7 @@ func New(opts Options) (*Handler, error) {
 // Close 停止接收新事件、关闭队列并等待 worker 处理完已入队事件；幂等且并发安全：
 // 并发调用都会等到 worker 全部退出后才返回。
 // 关闭后 ServeHTTP 返回 503，平台会重推（不静默丢事件）。
+// OnEvent 必须响应 ctx 取消，否则 Close 会等它到 OnEventTimeout 超时才返回。
 func (h *Handler) Close() {
 	h.closeOnce.Do(func() {
 		h.mu.Lock()

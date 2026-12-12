@@ -1,7 +1,6 @@
 package api
 
 // http.go 是 HTTP 传输细节模块：单次请求、重试骨架、退避、错误体解析。
-// client.go 只留构造与生命周期；token 刷新在 token.go。
 
 import (
 	"bytes"

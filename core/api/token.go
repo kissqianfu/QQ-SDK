@@ -54,6 +54,7 @@ func (c *Client) Token(ctx context.Context) (tok string, err error) {
 		}
 	}
 	// 双检：首次 Get 与拿到锁之间，可能有别的 leader 已刷新完成并清掉 inflight。
+	// 此处 Get 错误刻意忽略：首检已记日志，失败按未命中走刷新兜底。
 	if cached, ok, _ := c.tokens.Get(ctx); ok && cached != "" {
 		c.mu.Unlock()
 		return cached, nil

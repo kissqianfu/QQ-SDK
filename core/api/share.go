@@ -1,6 +1,6 @@
 package api
 
-// share.go 是机器人分享链接（url_link）能力：与消息、群管理、菜单无关，单独成文件。
+// share.go 是机器人分享链接（url_link）能力。
 
 import (
 	"context"
@@ -41,7 +41,7 @@ func (c *Client) GenerateURLLink(ctx context.Context, callbackData string) (stri
 		return "", fmt.Errorf("api: decode url link: %w", err)
 	}
 	if out.Retcode != 0 {
-		// 用 APIError 而不是裸 error。
+		// url_link 老接口用 retcode 报错（与 parseAPIError 的 err_code 口径不同），HTTP 恒为 200。
 		return "", &apierr.APIError{Code: out.Retcode, Message: out.Msg, HTTP: http.StatusOK}
 	}
 	if out.Data.URL == "" {
