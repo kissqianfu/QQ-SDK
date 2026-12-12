@@ -7,6 +7,50 @@ import (
 	"time"
 )
 
+// 平台业务错误码（wire 值），按语义分组；只用于 Is* 判定，wire 数值不变。
+// 家族内逐码语义以官方《错误码》表为准，这里不逐一断言。
+const (
+	// codeDuplicate 表示 msg_id + msg_seq 判定重复（已发出过）。
+	codeDuplicate = 40054005
+	// codeEventIDLimitExceeded 表示 event_id 被动回复次数超限。
+	codeEventIDLimitExceeded = 40034027
+
+	// 鉴权/权限类错误码（IsAuth 的 switch 集合）。
+	codeAuth11241    = 11241
+	codeAuth11242    = 11242
+	codeAuth11243    = 11243
+	codeAuth11251    = 11251
+	codeAuth11252    = 11252
+	codeAuth11253    = 11253
+	codeAuth11254    = 11254
+	codeAuth11261    = 11261
+	codeAuth11262    = 11262
+	codeAuth11263    = 11263
+	codeAuth11264    = 11264
+	codeAuth11265    = 11265
+	codeAuth11273    = 11273
+	codeAuth11274    = 11274
+	codeAuth11275    = 11275
+	codeAuth11281    = 11281
+	codeAuth11282    = 11282
+	codeAuth304004   = 304004
+	codeAuth304036   = 304036
+	codeAuth40034105 = 40034105
+	codeAuth40034127 = 40034127
+
+	// 被动回复锚点被拒组（IsAnchorRejected；不含 codeDuplicate=已成功）。
+	codeAnchor40034024 = 40034024
+	codeAnchor40034025 = 40034025
+	codeAnchor40034026 = 40034026
+	codeAnchor40034005 = 40034005
+	codeAnchor304103   = 304103
+	codeAnchor40034128 = 40034128
+
+	// 频控类错误码（IsRateLimited）。
+	codeRateLimited       = 40034100 // 通用消息频控
+	codeStreamRateLimited = 50002    // 流式消息接口频率限制
+)
+
 // APIError 是平台返回的错误（HTTP 非 2xx 或业务错误码）。
 type APIError struct {
 	Code    int // 平台错误码，如 40054005；0 表示只有 HTTP 状态
@@ -21,12 +65,12 @@ func (e *APIError) Error() string {
 }
 
 // IsDuplicate 表示平台按 msg_id + msg_seq 判定重复（已发出过），业务应按成功处理。
-func (e *APIError) IsDuplicate() bool { return e.Code == 40054005 }
+func (e *APIError) IsDuplicate() bool { return e.Code == codeDuplicate }
 
 // IsExpired 表示被动回复窗口/次数超限，或消息/事件锚点已过期。
 // 口径 = 锚点被拒全集（见 IsAnchorRejected）∪ 40034027（event_id 次数超限），不可原样重试。
 func (e *APIError) IsExpired() bool {
-	return e.IsAnchorRejected() || e.Code == 40034027
+	return e.IsAnchorRejected() || e.Code == codeEventIDLimitExceeded
 }
 
 // IsAuth 表示凭证/权限类错误（token 失效、无权限、HTTP 401），不要原样重试。
@@ -35,9 +79,10 @@ func (e *APIError) IsAuth() bool {
 		return true
 	}
 	switch e.Code {
-	case 11241, 11242, 11243, 11251, 11252, 11253, 11254, 11261, 11262, 11263, 11264, 11265,
-		11273, 11274, 11275, 11281, 11282,
-		304004, 304036, 40034105, 40034127:
+	case codeAuth11241, codeAuth11242, codeAuth11243, codeAuth11251, codeAuth11252, codeAuth11253, codeAuth11254,
+		codeAuth11261, codeAuth11262, codeAuth11263, codeAuth11264, codeAuth11265,
+		codeAuth11273, codeAuth11274, codeAuth11275, codeAuth11281, codeAuth11282,
+		codeAuth304004, codeAuth304036, codeAuth40034105, codeAuth40034127:
 		return true
 	}
 	return false
@@ -47,7 +92,8 @@ func (e *APIError) IsAuth() bool {
 // 不含 40054005（去重=已成功）。
 func (e *APIError) IsAnchorRejected() bool {
 	switch e.Code {
-	case 40034024, 40034025, 40034026, 40034005, 304103, 40034128:
+	case codeAnchor40034024, codeAnchor40034025, codeAnchor40034026, codeAnchor40034005,
+		codeAnchor304103, codeAnchor40034128:
 		return true
 	}
 	return false
@@ -56,7 +102,7 @@ func (e *APIError) IsAnchorRejected() bool {
 // IsRateLimited 表示触发频控（平台错误码或 HTTP 429）。
 // 40034100 是通用消息频控；50002 是流式消息接口的频率限制。
 func (e *APIError) IsRateLimited() bool {
-	return e.Code == 40034100 || e.Code == 50002 || e.HTTP == 429
+	return e.Code == codeRateLimited || e.Code == codeStreamRateLimited || e.HTTP == 429
 }
 
 // ErrThrottledLocal 表示本地主动配额拒绝（未调用平台），须与平台 429 区分处置。
