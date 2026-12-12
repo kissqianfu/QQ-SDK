@@ -113,6 +113,7 @@ func FuzzRefIdxs(f *testing.F) {
 	f.Add("ref_msg_idx=REFIDX_B==")
 	f.Add("REFIDX_bare")
 	f.Add(`{"msg_idx":"A","ref_msg_idx":"B"}`)
+	f.Add(`{"msg_idx":"REFIDX_A==","ref_msg_idx":"REFIDX_B=="}`) // 值含 base64 填充，历史 bug 会双丢
 	f.Add("")
 	f.Add("null")
 	f.Add("msg_idx=")

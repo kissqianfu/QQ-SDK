@@ -374,6 +374,25 @@ func TestParseRefIdxBareBase64WithPadding(t *testing.T) {
 	}
 }
 
+// 历史 JSON 对象形态的 msg_idx/ref_msg_idx 值自带 "=" padding（base64）——
+// 对象解析必须先于 "=" 切分，否则值里的填充会被误判成未知 key 而丢弃整个对象。
+func TestParseRefIdxObjectFormWithPadding(t *testing.T) {
+	// ext 元素是一个 JSON 字符串，其内容为对象形态 {"msg_idx":"REFIDX_A==",...}。
+	body := `{"id":"EV-1","op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{
+		"message_scene":{"ext":["{\"msg_idx\":\"REFIDX_A==\",\"ref_msg_idx\":\"REFIDX_B==\"}"]},
+		"author":{"member_openid":"m1"},"group_openid":"g1"}}`
+	ev, err := Parse([]byte(body))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if ev.RefIdx != "REFIDX_A==" {
+		t.Fatalf("RefIdx = %q, want REFIDX_A==", ev.RefIdx)
+	}
+	if ev.RefMsgIdx != "REFIDX_B==" {
+		t.Fatalf("RefMsgIdx = %q, want REFIDX_B==", ev.RefMsgIdx)
+	}
+}
+
 func TestParseControlEventWithNonObjectD(t *testing.T) {
 	for _, body := range []string{
 		`{"id":"EV-1","op":0,"t":"RESUMED","d":"sess-1"}`,

@@ -471,6 +471,23 @@ func (d dispatchData) refIdxs() (msgIdx, refMsgIdx string) {
 				s = strings.TrimSpace(str)
 			}
 		}
+		// 对象形态必须先于 "=" 切分判断：对象值里的 base64 填充（==）会被 Cut 误判成未知 key，
+		// 导致 msg_idx/ref_msg_idx 永远走不到下面的对象解析分支。
+		if strings.HasPrefix(s, "{") {
+			var obj struct {
+				MsgIdx    string `json:"msg_idx"`
+				RefMsgIdx string `json:"ref_msg_idx"`
+			}
+			if err := json.Unmarshal([]byte(s), &obj); err == nil {
+				if msgIdx == "" {
+					msgIdx = obj.MsgIdx
+				}
+				if refMsgIdx == "" {
+					refMsgIdx = obj.RefMsgIdx
+				}
+				continue
+			}
+		}
 		if k, v, ok := strings.Cut(s, "="); ok {
 			k, v = strings.TrimSpace(k), strings.TrimSpace(v)
 			switch k {
@@ -495,22 +512,6 @@ func (d dispatchData) refIdxs() (msgIdx, refMsgIdx string) {
 				msgIdx = s
 			}
 			continue
-		}
-		// 历史 JSON 对象形态兼容。
-		if strings.HasPrefix(s, "{") {
-			var obj struct {
-				MsgIdx    string `json:"msg_idx"`
-				RefMsgIdx string `json:"ref_msg_idx"`
-			}
-			if err := json.Unmarshal(raw, &obj); err == nil {
-				if msgIdx == "" {
-					msgIdx = obj.MsgIdx
-				}
-				if refMsgIdx == "" {
-					refMsgIdx = obj.RefMsgIdx
-				}
-				continue
-			}
 		}
 		// 裸字符串兜底：没有 key 前缀，直接当 msg_idx。
 		if msgIdx == "" {
