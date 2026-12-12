@@ -377,13 +377,19 @@ func (h *Handler) dispatch(item queuedEvent) (reason string) {
 	}
 }
 
-// recordDrop 统一记账：计数 + 按类型分桶 + 日志 + OnDrop（队列满/已关闭共用）。
+// recordDrop 统一记账：计数 + 按类型分桶 + 日志 + OnDrop（队列满/已关闭/解析失败共用）。
 // 必须在 h.mu 之外调用：OnDrop 是用户代码，阻塞时不得拖住 Close/ServeHTTP 的锁。
 func (h *Handler) recordDrop(item queuedEvent, reason string) {
 	h.dropped.Add(1)
 	meta := EventMeta{Raw: item.raw, ID: item.env.ID, Type: item.env.T}
-	h.log.Warn("webhook 事件被拒绝，平台将重推",
-		"reason", reason, "event_id", meta.ID, "type", meta.Type, "dropped_total", h.dropped.Load())
+	// parse_error 发生在 ACK 之后，平台不会重推；文案必须与"平台将重推"的队列丢弃区分，避免误导监控。
+	if reason == dropReasonParseError {
+		h.log.Warn("webhook 事件被丢弃，ACK 已发、平台不会重推",
+			"reason", reason, "event_id", meta.ID, "type", meta.Type, "dropped_total", h.dropped.Load())
+	} else {
+		h.log.Warn("webhook 事件被拒绝，平台将重推",
+			"reason", reason, "event_id", meta.ID, "type", meta.Type, "dropped_total", h.dropped.Load())
+	}
 	h.dropMu.Lock()
 	if meta.Type == "" {
 		h.dropTypes["unknown"]++
@@ -391,6 +397,16 @@ func (h *Handler) recordDrop(item queuedEvent, reason string) {
 		h.dropTypes[meta.Type]++
 	}
 	h.dropMu.Unlock()
+	h.safeOnDrop(meta)
+}
+
+// safeOnDrop 带 recover 调用户 OnDrop：HTTP 路径与 worker 统一走它，回调 panic 不打崩进程。
+func (h *Handler) safeOnDrop(meta EventMeta) {
+	defer func() {
+		if r := recover(); r != nil {
+			h.log.Error("webhook OnDrop panic（已恢复）", "panic", r)
+		}
+	}()
 	if h.opts.OnDrop != nil {
 		h.opts.OnDrop(meta)
 	}
