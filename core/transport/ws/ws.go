@@ -65,11 +65,26 @@ var (
 
 // Intent 位（官方 intents；本 SDK 只涉及群聊/单聊相关位）。
 const (
-	IntentGuilds           uint32 = 1 << 0  // 频道（本 SDK 不支持）
-	IntentGuildMembers     uint32 = 1 << 1  // 频道成员（本 SDK 不支持）
+	// Deprecated: 本 SDK 不支持频道域 intents，常量仅为兼容保留，勿使用。
+	IntentGuilds uint32 = 1 << 0 // 频道
+	// Deprecated: 本 SDK 不支持频道域 intents，常量仅为兼容保留，勿使用。
+	IntentGuildMembers     uint32 = 1 << 1  // 频道成员
 	IntentGroupMemberEvent uint32 = 1 << 24 // GROUP_MEMBER_ADD / GROUP_MEMBER_REMOVE / GROUP_JOIN_REQUEST
 	IntentGroupAndC2CEvent uint32 = 1 << 25 // C2C_MESSAGE_CREATE / GROUP_AT_MESSAGE_CREATE / GROUP_MESSAGE_CREATE 等
 	IntentInteraction      uint32 = 1 << 26 // INTERACTION_CREATE
+)
+
+// 网关协议 op 码（官方下行/上行帧的操作码；wire 值）。
+const (
+	opDispatch       = 0  // 下行事件分发
+	opHeartbeat      = 1  // 上行心跳
+	opIdentify       = 2  // 上行鉴权（Identify）
+	opResume         = 6  // 上行断线续传（Resume）
+	opReconnect      = 7  // 下行要求客户端重连
+	opInvalidSession = 9  // 下行 session 失效
+	opHello          = 10 // 下行 Hello（携带心跳间隔）
+	opAck            = 11 // 下行心跳 ACK
+	opChallenge      = 13 // 挑战帧（预留，当前 SDK 不主动处理）
 )
 
 // DefaultIntents 是 Options.Intents 为 0 时的默认订阅：群成员事件 + 群/单聊消息 + 互动。
@@ -434,7 +449,7 @@ func (t *Transport) helloHandshake(conn *websocket.Conn) (time.Duration, error) 
 	if err := conn.ReadJSON(&hello); err != nil {
 		return 0, readError(err)
 	}
-	if hello.Op != 10 {
+	if hello.Op != opHello {
 		return 0, fmt.Errorf("ws: 期望 hello(op=10)，实际 op=%d", hello.Op)
 	}
 	_ = conn.SetReadDeadline(time.Time{})
@@ -488,14 +503,14 @@ func writeFrame(conn *websocket.Conn) func(any) error {
 // identifyOrResume 按会话状态发 op=6（Resume）或 op=2（Identify）。
 func (t *Transport) identifyOrResume(write func(any) error, token string, sess Session, resume bool) error {
 	if resume {
-		if err := write(map[string]any{"op": 6, "d": map[string]any{
+		if err := write(map[string]any{"op": opResume, "d": map[string]any{
 			"token": qqtypes.AuthPrefix + token, "session_id": sess.SessionID, "seq": sess.Seq,
 		}}); err != nil {
 			return fmt.Errorf("ws: resume: %w", err)
 		}
 		return nil
 	}
-	if err := write(map[string]any{"op": 2, "d": map[string]any{
+	if err := write(map[string]any{"op": opIdentify, "d": map[string]any{
 		"token":      qqtypes.AuthPrefix + token,
 		"intents":    t.opts.Intents,
 		"shard":      []int{t.opts.Shard.Index, t.opts.Shard.Count},
@@ -527,16 +542,16 @@ func (t *Transport) readLoop(ctx context.Context, conn *websocket.Conn, stale ti
 			continue
 		}
 		switch frame.Op {
-		case 0: // 事件分发
+		case opDispatch: // 事件分发
 			if err := t.handleEventFrame(ctx, frame, sess, seqMu, idWarned, emit); err != nil {
 				return err
 			}
-		case 7: // 平台要求重连
+		case opReconnect: // 平台要求重连
 			return errReconnect
-		case 9: // session 失效：清掉，下次重新 Identify
+		case opInvalidSession: // session 失效：清掉，下次重新 Identify
 			t.clearSession(ctx)
 			return errInvalidSession
-		default: // 10 Hello / 11 心跳 ACK / 其它控制帧
+		default: // opHello / opAck / 其它控制帧
 			continue
 		}
 	}
@@ -622,7 +637,7 @@ func (t *Transport) heartbeat(ctx context.Context, write func(any) error, interv
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			payload := map[string]any{"op": 1, "d": nil}
+			payload := map[string]any{"op": opHeartbeat, "d": nil}
 			if s := seq(); s > 0 {
 				payload["d"] = s
 			}
