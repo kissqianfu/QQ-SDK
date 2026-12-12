@@ -221,13 +221,13 @@ type dispatchData struct {
 	} `json:"message_scene"`
 
 	// GROUP_JOIN_REQUEST
-	JoinRequestID string           `json:"join_request_id"`
-	Username      string           `json:"username"`
-	ApplyAt       string           `json:"apply_at"`
-	ApplySource   string           `json:"apply_source"`
-	InvitedBy     string           `json:"invited_by"`
-	VerifyInfo    *verifyInfoData  `json:"verify_info"`
-	AutoApproved  *autoApprovedDat `json:"auto_approved"`
+	JoinRequestID string            `json:"join_request_id"`
+	Username      string            `json:"username"`
+	ApplyAt       string            `json:"apply_at"`
+	ApplySource   string            `json:"apply_source"`
+	InvitedBy     string            `json:"invited_by"`
+	VerifyInfo    *verifyInfoData   `json:"verify_info"`
+	AutoApproved  *autoApprovedData `json:"auto_approved"`
 	// RiskTips / UnionOpenID / ApplicantBot 是 2026-11-18 文档确认的顶层字段：
 	// risk_tips=安全提示语；union_openid=申请人在应用下的统一标识；bot=申请人是否机器人账号
 	// （官方语义标注含糊，仅建模防漂移，不建议依赖）。
@@ -263,8 +263,8 @@ type verifyQAData struct {
 	Answer   string `json:"answer"`
 }
 
-// autoApprovedDat 是自动审批命中的策略。
-type autoApprovedDat struct {
+// autoApprovedData 是自动审批命中的策略。
+type autoApprovedData struct {
 	StrategyID string `json:"strategy_id"`
 }
 
