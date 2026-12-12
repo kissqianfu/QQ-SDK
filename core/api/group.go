@@ -3,8 +3,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/url"
 )
 
 // GroupInfo 是群基本信息（GET /v2/groups/{group_openid}/info，30 QPM，白名单机器人可用）。
@@ -105,14 +103,4 @@ func (c *Client) GroupRestrictSetting(ctx context.Context, groupOpenID string) (
 		return nil, fmt.Errorf("api: group restrict setting %s: %w", groupOpenID, err)
 	}
 	return &out, nil
-}
-
-// getJSON 是 GET 请求 + JSON 解码的公共骨架：query 可为 nil（委托 requestJSON）。
-// path 保持相对 baseURL，拼地址统一由请求层做，这里只挂 query。
-func (c *Client) getJSON(ctx context.Context, path string, query url.Values, out any) error {
-	full := path
-	if len(query) > 0 {
-		full = path + "?" + query.Encode()
-	}
-	return c.requestJSON(ctx, http.MethodGet, full, nil, "GET "+path, out)
 }

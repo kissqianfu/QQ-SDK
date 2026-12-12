@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"unicode/utf8"
@@ -204,17 +203,6 @@ func (c *Client) UpdatePanelTargets(ctx context.Context, panelID string, req Pan
 		return fmt.Errorf("api: op 仅支持 add/del，当前 %q", req.Op)
 	}
 	return c.requestJSON(ctx, http.MethodPut, panelPath(panelID, "/target"), req, "update panel targets "+panelID, nil)
-}
-
-// decodeJSON 把响应体解码到 out；空体直接视为成功。
-func decodeJSON(raw []byte, out any) error {
-	if len(raw) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("api: decode response: %w", err)
-	}
-	return nil
 }
 
 // 面板协议上限（官方请求体约束）。

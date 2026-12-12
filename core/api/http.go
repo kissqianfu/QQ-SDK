@@ -13,6 +13,7 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -279,9 +280,15 @@ func parseRetryAfterLimit(raw string, max time.Duration) time.Duration {
 	return d
 }
 
-// isRetryableStatus 判断 HTTP 状态是否值得重试。
+// isRetryableStatus 判断 HTTP 状态是否值得重试：显式枚举可重试状态，
+// 不盲目重试所有 5xx（501/505/508 等语义不可重试）。
 func isRetryableStatus(status int) bool {
-	return status == http.StatusTooManyRequests || status >= 500
+	switch status {
+	case http.StatusTooManyRequests, http.StatusInternalServerError,
+		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
 }
 
 // pathURL 把相对路径补成完整地址：全包唯一拼 baseURL 的地方。
@@ -322,6 +329,27 @@ func (c *Client) requestJSON(ctx context.Context, method, path string, body any,
 	}
 	if err := decodeJSON(raw, out); err != nil {
 		return err
+	}
+	return nil
+}
+
+// getJSON 是 GET 请求 + JSON 解码的公共骨架：query 可为 nil（委托 requestJSON）。
+// path 保持相对 baseURL，拼地址统一由请求层做，这里只挂 query。
+func (c *Client) getJSON(ctx context.Context, path string, query url.Values, out any) error {
+	full := path
+	if len(query) > 0 {
+		full = path + "?" + query.Encode()
+	}
+	return c.requestJSON(ctx, http.MethodGet, full, nil, "GET "+path, out)
+}
+
+// decodeJSON 把响应体解码到 out；空体直接视为成功。
+func decodeJSON(raw []byte, out any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("api: decode response: %w", err)
 	}
 	return nil
 }
