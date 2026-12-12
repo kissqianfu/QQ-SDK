@@ -216,34 +216,42 @@ func (c *Client) SetGroupMemberMute(ctx context.Context, groupOpenID string, ops
 	}
 	now := time.Now()
 	for i, op := range ops {
-		switch op.Op {
-		case MuteOpAdd, MuteOpUpdate:
-			if op.MemberOpenID == "" {
-				return fmt.Errorf("api: members[%d].member_openid 不能为空", i)
-			}
-			if strings.TrimSpace(op.MuteExpireAt) == "" {
-				return fmt.Errorf("api: members[%d] 的 op=%s 必须给 mute_expire_at", i, op.Op)
-			}
-			expire, err := time.Parse(time.RFC3339, op.MuteExpireAt)
-			if err != nil {
-				return fmt.Errorf("api: members[%d].mute_expire_at 必须是 RFC3339: %w", i, err)
-			}
-			if !expire.After(now) {
-				return fmt.Errorf("api: members[%d] 禁言到期时间必须晚于当前时间", i)
-			}
-			if expire.After(now.Add(maxMuteDuration)) {
-				return fmt.Errorf("api: members[%d] 禁言到期时间超过平台上限 30 天", i)
-			}
-		case MuteOpDel:
-			if op.MemberOpenID == "" {
-				return fmt.Errorf("api: members[%d].member_openid 不能为空", i)
-			}
-		default:
-			return fmt.Errorf("api: members[%d].op 仅支持 add/update/del，当前 %q", i, op.Op)
+		if err := validateMuteOp(op, i, now); err != nil {
+			return err
 		}
 	}
 	return c.requestJSON(ctx, http.MethodPost, groupPath(groupOpenID, "/restrict_chat_setting"),
 		map[string]any{"members": ops}, "set group member mute", nil)
+}
+
+// validateMuteOp 校验单条禁言操作（op 合法性、add/update 的到期时间约束），i 用于错误定位。
+func validateMuteOp(op MemberMuteOp, i int, now time.Time) error {
+	switch op.Op {
+	case MuteOpAdd, MuteOpUpdate:
+		if op.MemberOpenID == "" {
+			return fmt.Errorf("api: members[%d].member_openid 不能为空", i)
+		}
+		if strings.TrimSpace(op.MuteExpireAt) == "" {
+			return fmt.Errorf("api: members[%d] 的 op=%s 必须给 mute_expire_at", i, op.Op)
+		}
+		expire, err := time.Parse(time.RFC3339, op.MuteExpireAt)
+		if err != nil {
+			return fmt.Errorf("api: members[%d].mute_expire_at 必须是 RFC3339: %w", i, err)
+		}
+		if !expire.After(now) {
+			return fmt.Errorf("api: members[%d] 禁言到期时间必须晚于当前时间", i)
+		}
+		if expire.After(now.Add(maxMuteDuration)) {
+			return fmt.Errorf("api: members[%d] 禁言到期时间超过平台上限 30 天", i)
+		}
+	case MuteOpDel:
+		if op.MemberOpenID == "" {
+			return fmt.Errorf("api: members[%d].member_openid 不能为空", i)
+		}
+	default:
+		return fmt.Errorf("api: members[%d].op 仅支持 add/update/del，当前 %q", i, op.Op)
+	}
+	return nil
 }
 
 // VerifyQA 是入群验证问答的一对问答。
