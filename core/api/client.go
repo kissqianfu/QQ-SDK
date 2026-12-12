@@ -19,6 +19,9 @@ const (
 	ProdBaseURL = "https://api.bot.qq.com"
 	// AuthURL 是换取 access_token 的地址（旧域名可用 Config.TokenURL 覆盖）。
 	AuthURL = "https://api.bot.qq.com/app/getAppAccessToken"
+
+	// defaultHTTPTimeout 是未注入 Config.HTTP 时默认的请求超时（与 ws 包各自独立定义）。
+	defaultHTTPTimeout = 10 * time.Second
 )
 
 // Config 是 REST 客户端参数；New 只做校验，不发请求。
@@ -148,7 +151,7 @@ func New(cfg Config) (*Client, error) {
 	c.baseURL = strings.TrimRight(c.baseURL, "/")
 	c.tokenURL = strings.TrimRight(c.tokenURL, "/")
 	if c.http == nil {
-		c.http = &http.Client{Timeout: 10 * time.Second}
+		c.http = &http.Client{Timeout: defaultHTTPTimeout}
 	}
 	if c.tokens == nil {
 		c.tokens = token.NewMemory()
