@@ -5,7 +5,9 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -297,4 +299,36 @@ func serverURL(r *http.Request) string {
 func sha1HexOf(data []byte) string {
 	sum := sha1.Sum(data) // #nosec G401 -- 测试断言
 	return hex.EncodeToString(sum[:])
+}
+
+// putOnce 网络错误的返回值不得携带 presigned query（签名凭证），但保留 host 便于定位。
+func TestPutOnceErrorRedactsPresignedQuery(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close() // 先关掉，保证连接必然被拒
+
+	c, err := New(Config{
+		AppID: "app", AppSecret: "secret",
+		BaseURL:  "http://127.0.0.1:1",
+		TokenURL: "http://127.0.0.1:1/app/getAppAccessToken",
+		Tokens:   token.NewMemory(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := fmt.Sprintf("http://%s/parts/0?sig=SECRET-VALUE&sign=ALSO-SECRET", addr)
+	_, err = c.putOnce(context.Background(), url, "", []byte("data"))
+	if err == nil {
+		t.Fatal("putOnce() error = nil, want 连接错误")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "api: put") || !strings.Contains(msg, addr) {
+		t.Fatalf("错误应保留前缀与 host：%q", msg)
+	}
+	if strings.Contains(msg, "SECRET-VALUE") || strings.Contains(msg, "sig=") {
+		t.Fatalf("错误泄露了 presigned query：%q", msg)
+	}
 }

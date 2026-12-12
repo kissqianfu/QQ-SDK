@@ -279,7 +279,7 @@ func (c *Client) putOnce(ctx context.Context, presignedURL, contentType string, 
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, presignedURL, bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("api: build put request: %w", err)
+		return nil, fmt.Errorf("api: build put request: %w", redactPutErr(err))
 	}
 	req.Header.Set("User-Agent", userAgent)
 	if contentType != "" {
@@ -289,7 +289,8 @@ func (c *Client) putOnce(ctx context.Context, presignedURL, contentType string, 
 	}
 	resp, err := c.uploadHTTP().Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("api: put: %w", err)
+		// *url.Error 会带完整 presigned URL（含签名凭证），必须先脱敏再返回。
+		return nil, fmt.Errorf("api: put: %w", redactPutErr(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
@@ -306,6 +307,22 @@ func (c *Client) putOnce(ctx context.Context, presignedURL, contentType string, 
 // 保留包内薄封装，避免改动既有调用方与测试。
 func checkPresignedURL(raw string) error {
 	return qqtypes.ValidatePresignedURL("api: 预签名地址", raw)
+}
+
+// redactPutErr 剥掉 *url.Error 中的 query/userinfo/fragment，防止预签名凭证进错误日志。
+func redactPutErr(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	u, perr := url.Parse(ue.URL)
+	if perr != nil {
+		return fmt.Errorf("%s %s: %w", ue.Op, ue.URL, ue.Err)
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return &url.Error{Op: ue.Op, URL: u.String(), Err: ue.Err}
 }
 
 // FinishPart 通知平台某分片已上传完成（每片 PUT 成功后调用）。
