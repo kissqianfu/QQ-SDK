@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -48,6 +49,10 @@ const (
 	helloTimeout = 30 * time.Second
 	// maxFrameBytes 是单帧读上限。
 	maxFrameBytes = 8 << 20
+	// maxGatewayBody 是 gateway HTTP 响应体上限（防异常响应打爆内存）。
+	maxGatewayBody = 1 << 20
+	// defaultHTTPTimeout 是未注入 Options.HTTP 时 gateway 请求的默认超时。
+	defaultHTTPTimeout = 10 * time.Second
 )
 
 // 控制帧错误：交给 Run 的重连循环决定下一步。
@@ -164,7 +169,10 @@ type Options struct {
 // Transport 实现 transport.Transport。
 type Transport struct {
 	opts Options
+	// run 是 Run 的并发护栏：同一 Transport 同时只允许一个 Run。
+	run atomic.Bool
 	// resumeUntil 是本次断线后仍允许 Resume 的截止时间（零值表示当前连接正常）。
+	// 仅在 Run 单 goroutine 内读写（护栏保证），无需加锁。
 	resumeUntil time.Time
 }
 
@@ -189,7 +197,7 @@ func New(opts Options) (*Transport, error) {
 		opts.GatewayEndpoint = DefaultGatewayEndpoint
 	}
 	if opts.HTTP == nil {
-		opts.HTTP = &http.Client{Timeout: 10 * time.Second}
+		opts.HTTP = &http.Client{Timeout: defaultHTTPTimeout}
 	}
 	if opts.Dialer == nil {
 		opts.Dialer = websocket.DefaultDialer
@@ -204,6 +212,15 @@ func (t *Transport) Name() string { return "websocket" }
 // Run 阻塞运行：断线自动重连（10s 内 Resume，超出窗口重新 Identify）。
 // 退避按 1s→2s→…→30s 指数递增；上一次连接稳定存活超过 healthyConn 时退避重置。
 func (t *Transport) Run(ctx context.Context, emit func(*event.Event) error) error {
+	// 校验放在护栏之前：参数错误不该占住并发护栏。
+	if emit == nil {
+		return fmt.Errorf("ws: emit 不能为空")
+	}
+	// 并发护栏：resumeUntil 等可变状态假设单 goroutine，第二个 Run 直接拒绝。
+	if !t.run.CompareAndSwap(false, true) {
+		return fmt.Errorf("ws: Run 已在运行，不可并发调用")
+	}
+	defer t.run.Store(false)
 	backoff := initBackoff
 	for {
 		if ctx.Err() != nil {
@@ -257,22 +274,18 @@ func (t *Transport) Run(ctx context.Context, emit func(*event.Event) error) erro
 	}
 }
 
-// gatewayURL 先 GET /gateway 换 wss 地址。
-func (t *Transport) gatewayURL(ctx context.Context, token string) (string, error) {
-	info, err := t.getGateway(ctx, token, t.opts.GatewayEndpoint)
-	if err != nil {
-		return "", err
-	}
-	return info.URL, nil
-}
-
-// GatewayBot 取 GET /gateway/bot：分片建议 + session 创建限额。
-func (t *Transport) GatewayBot(ctx context.Context) (*GatewayBotInfo, error) {
+// fetchGateway 取 token 并请求一个 gateway 端点（GatewayBot / gatewayAddr 共用骨架）。
+func (t *Transport) fetchGateway(ctx context.Context, endpoint string) (*GatewayBotInfo, error) {
 	token, err := t.opts.Token(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("ws: get token: %w", err)
 	}
-	return t.getGateway(ctx, token, t.opts.GatewayEndpoint+"/bot")
+	return t.getGateway(ctx, token, endpoint)
+}
+
+// GatewayBot 取 GET /gateway/bot：分片建议 + session 创建限额。
+func (t *Transport) GatewayBot(ctx context.Context) (*GatewayBotInfo, error) {
+	return t.fetchGateway(ctx, t.opts.GatewayEndpoint+"/bot")
 }
 
 // getGateway 请求一个 gateway 端点并解析 url（/gateway 与 /gateway/bot 共用的骨架）。
@@ -291,6 +304,8 @@ func (t *Transport) getGateway(ctx context.Context, token, endpoint string) (*Ga
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("ws: get gateway status %d", resp.StatusCode)
 	}
+	// 响应体加上限：防异常响应打爆内存。
+	resp.Body = http.MaxBytesReader(nil, resp.Body, maxGatewayBody)
 	var payload GatewayBotInfo
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return nil, fmt.Errorf("ws: decode gateway: %w", err)
@@ -304,13 +319,13 @@ func (t *Transport) getGateway(ctx context.Context, token, endpoint string) (*Ga
 // connectOnce 建一次连接并读到断开为止。
 // 分工：gatewayAddr 定地址、dial 拨号、helloHandshake 握手、identifyOrResume 上票、readLoop 消费。
 func (t *Transport) connectOnce(ctx context.Context, emit func(*event.Event) error) error {
+	url, err := t.gatewayAddr(ctx)
+	if err != nil {
+		return err
+	}
 	token, err := t.opts.Token(ctx)
 	if err != nil {
 		return fmt.Errorf("ws: get token: %w", err)
-	}
-	url, err := t.gatewayAddr(ctx, token)
-	if err != nil {
-		return err
 	}
 	conn, cleanup, err := t.dial(ctx, url)
 	if err != nil {
@@ -347,14 +362,18 @@ func (t *Transport) connectOnce(ctx context.Context, emit func(*event.Event) err
 }
 
 // gatewayAddr 决定本次连接用哪个 wss 地址：显式配置优先，否则向平台换。
-func (t *Transport) gatewayAddr(ctx context.Context, token string) (string, error) {
+func (t *Transport) gatewayAddr(ctx context.Context) (string, error) {
 	if t.opts.GatewayURL != "" {
 		return t.opts.GatewayURL, nil
 	}
 	if !t.opts.GatewayBot {
-		return t.gatewayURL(ctx, token)
+		info, err := t.fetchGateway(ctx, t.opts.GatewayEndpoint)
+		if err != nil {
+			return "", err
+		}
+		return info.URL, nil
 	}
-	info, err := t.getGateway(ctx, token, t.opts.GatewayEndpoint+"/bot")
+	info, err := t.fetchGateway(ctx, t.opts.GatewayEndpoint+"/bot")
 	if err != nil {
 		return "", err
 	}
