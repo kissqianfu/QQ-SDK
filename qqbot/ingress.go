@@ -93,7 +93,11 @@ func (c *Client) onWebhookEvent(ctx context.Context, ev *event.Event) {
 		return
 	default:
 	}
-	c.deliver(ev, ctx.Done())
+	// 投递失败意味着事件被静默丢弃（Events 满或已收尾），必须告警；Logger==nil 按约定静默。
+	if !c.deliver(ev, ctx.Done()) && c.cfg.Logger != nil {
+		c.cfg.Logger.Warn("qqbot webhook 事件投递失败（已丢弃）",
+			"event_id", ev.ID, "type", ev.Type)
+	}
 }
 
 // deliver 把事件投递到 Events()。cancel 非 nil 时它关闭就放弃（ws 的 runCtx）；
