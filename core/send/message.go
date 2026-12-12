@@ -110,6 +110,28 @@ const (
 	StyleBlueWhite = 4
 )
 
+// 按钮点击行为 action.type（协议取值；语义对照官方文档「0 跳转/1 回调/2 指令」）。
+const (
+	// ActionTypeJump 是跳转按钮（link 必须为 https 外链）。
+	ActionTypeJump = 0
+	// ActionTypeCallback 是回调按钮（data 必填）。
+	ActionTypeCallback = 1
+	// ActionTypeCommand 是指令按钮（data 必填）。
+	ActionTypeCommand = 2
+)
+
+// 按钮可点击范围 permission_type（协议取值；语义见官方文档）。
+const (
+	// PermissionTypeAll 是全部成员可点击（默认）。
+	PermissionTypeAll = 0
+	// PermissionTypeAdmin 是仅管理员可点击。
+	PermissionTypeAdmin = 1
+	// PermissionTypeGroupAdmin 是仅群主可点击。
+	PermissionTypeGroupAdmin = 2
+	// PermissionTypeRole 是仅指定身份组可点击。
+	PermissionTypeRole = 3
+)
+
 // Keyboard 是内嵌键盘。
 type Keyboard struct{ Rows [][]Button }
 
@@ -423,22 +445,22 @@ func validateKeyboard(k Keyboard) error {
 				return fmt.Errorf("send: 键盘第 %d 行第 %d 个按钮 style 非法 %d（合法 0/1/3/4）", i+1, j+1, btn.Style)
 			}
 			switch btn.ActionType {
-			case 0, 1, 2:
+			case ActionTypeJump, ActionTypeCallback, ActionTypeCommand:
 			default:
 				return fmt.Errorf("send: 键盘第 %d 行第 %d 个按钮 action.type 非法 %d（合法 0 跳转/1 回调/2 指令）", i+1, j+1, btn.ActionType)
 			}
-			if btn.ActionType == 0 {
+			if btn.ActionType == ActionTypeJump {
 				// 跳转按钮的 link 必须是 https 外链。
 				if err := CheckHTTPS(fmt.Sprintf("buttons[%d][%d].link", i+1, j+1), btn.Link); err != nil {
 					return err
 				}
 			}
 			// 官方：type=1/2 时 data 必填（回调数据 / 指令内容）。
-			if btn.ActionType != 0 && strings.TrimSpace(btn.ActionData) == "" {
+			if btn.ActionType != ActionTypeJump && strings.TrimSpace(btn.ActionData) == "" {
 				return fmt.Errorf("send: 键盘第 %d 行第 %d 个按钮 action.type=%d 时 data 必填", i+1, j+1, btn.ActionType)
 			}
 			switch btn.PermissionType {
-			case 0, 1, 2, 3:
+			case PermissionTypeAll, PermissionTypeAdmin, PermissionTypeGroupAdmin, PermissionTypeRole:
 			default:
 				return fmt.Errorf("send: 键盘第 %d 行第 %d 个按钮 permission_type 非法 %d（合法 0/1/2/3）", i+1, j+1, btn.PermissionType)
 			}
