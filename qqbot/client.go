@@ -69,6 +69,7 @@ func New(cfg Config) (*Client, error) {
 		stop:   make(chan struct{}),
 	}
 	if err := c.buildIngress(); err != nil {
+		_ = apiClient.Close() // 装配失败也要释放 REST 客户端（Close 幂等）
 		return nil, err
 	}
 	return c, nil
