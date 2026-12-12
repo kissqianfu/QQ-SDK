@@ -430,10 +430,22 @@ func (c *Client) UploadFileBytes(ctx context.Context, scene event.Scene, targetI
 	return c.MergeUpload(ctx, scene, targetID, fileName, fileType, prep.UploadID)
 }
 
+// 富媒体文件类型 file_type（UploadFile/UploadMedia 等公开方法的参数取值；协议 wire 值）。
+const (
+	// FileTypeImage 是图片。
+	FileTypeImage = 1
+	// FileTypeVideo 是视频。
+	FileTypeVideo = 2
+	// FileTypeVoice 是语音。
+	FileTypeVoice = 3
+	// FileTypeFile 是普通文件。
+	FileTypeFile = 4
+)
+
 // validateFileType 校验富媒体类型：1=图片 2=视频 3=语音 4=文件。
 func validateFileType(fileType int) error {
 	switch fileType {
-	case 1, 2, 3, 4:
+	case FileTypeImage, FileTypeVideo, FileTypeVoice, FileTypeFile:
 		return nil
 	}
 	return fmt.Errorf("api: file_type 仅支持 1(图片)/2(视频)/3(语音)/4(文件)，当前 %d", fileType)
