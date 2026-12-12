@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kissqianfu/QQ-SDK/core/event"
+	"github.com/kissqianfu/QQ-SDK/core/qqtypes"
 )
 
 const (
@@ -301,22 +302,10 @@ func (c *Client) putOnce(ctx context.Context, presignedURL, contentType string, 
 	return nil, fmt.Errorf("api: put: HTTP %d", resp.StatusCode)
 }
 
-// checkPresignedURL 校验平台下发的预签名地址：必须是绝对地址，且 https（回环地址可 http）。
+// checkPresignedURL 校验平台下发的预签名地址；口径与素材链路统一，见 qqtypes.ValidatePresignedURL。
+// 保留包内薄封装，避免改动既有调用方与测试。
 func checkPresignedURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return fmt.Errorf("预签名地址不是绝对地址")
-	}
-	if u.Scheme == "https" {
-		return nil
-	}
-	if u.Scheme == "http" {
-		switch u.Hostname() {
-		case "127.0.0.1", "::1", "localhost":
-			return nil
-		}
-	}
-	return fmt.Errorf("预签名地址必须是 https 绝对地址（当前 %q）", u.Scheme)
+	return qqtypes.ValidatePresignedURL("api: 预签名地址", raw)
 }
 
 // FinishPart 通知平台某分片已上传完成（每片 PUT 成功后调用）。

@@ -2,6 +2,7 @@ package qqtypes
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -81,6 +82,50 @@ func TestFirstNonEmpty(t *testing.T) {
 				t.Fatalf("FirstNonEmpty(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
+	}
+}
+
+// ValidatePresignedURL 是跨包共用的 SSRF 护栏：私网 http 必须拒绝，回环与公网 https 放行。
+func TestValidatePresignedURL(t *testing.T) {
+	ok := []string{
+		"https://cos.example.com/upload",
+		"http://127.0.0.1:8080/upload",
+		"http://localhost/upload",
+		"http://[::1]:8080/upload",
+	}
+	for _, raw := range ok {
+		if err := ValidatePresignedURL("presigned_url", raw); err != nil {
+			t.Errorf("ValidatePresignedURL(%q) = %v, want nil", raw, err)
+		}
+	}
+	bad := []string{
+		"",
+		"ftp://example.com/upload",
+		"https:///upload",
+		"https://u:p@example.com/upload",
+		"http://10.0.0.5/upload",
+		"http://192.168.1.10/upload",
+		"https://10.0.0.5/upload", // 私网 https 同样拒绝（SSRF 跳板）
+		"https://192.168.1.10/upload",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://0.0.0.0/upload",
+		"http://[fe80::1]/upload",
+		"https://example.com/a\n?token=secret",
+	}
+	for _, raw := range bad {
+		err := ValidatePresignedURL("presigned_url", raw)
+		if err == nil {
+			t.Errorf("ValidatePresignedURL(%q) = nil, want error", raw)
+			continue
+		}
+		if !strings.Contains(err.Error(), "presigned_url") {
+			t.Errorf("ValidatePresignedURL(%q) 错误缺少 field: %v", raw, err)
+		}
+	}
+	// 脱敏：错误不能回显 query 里的 token。
+	err := ValidatePresignedURL("presigned_url", "http://10.0.0.5/upload?token=super-secret")
+	if err == nil || strings.Contains(err.Error(), "super-secret") {
+		t.Fatalf("ValidatePresignedURL 错误信息泄露 token: %v", err)
 	}
 }
 

@@ -138,6 +138,8 @@ func TestValidateUploadURL(t *testing.T) {
 	ok := []string{
 		"https://cos.ap-guangzhou.myqcloud.com/upload",
 		"http://127.0.0.1:8080/cos/upload",
+		"http://localhost:8080/cos/upload",
+		"http://[::1]:8080/cos/upload",
 		"https://[2001:db8::1]/upload",
 	}
 	for _, raw := range ok {
@@ -153,6 +155,9 @@ func TestValidateUploadURL(t *testing.T) {
 		"https://u:p@cos.example/x", // 带用户信息
 		"http://169.254.169.254/latest/meta-data/", // 云元数据
 		"http://0.0.0.0/upload",                    // 未指定地址
+		"http://10.0.0.5/x",                        // 私网 http（SSRF 跳板）
+		"http://192.168.1.10/x",                    // 私网 http
+		"http://[fe80::1]/x",                       // IPv6 链路本地
 	}
 	for _, raw := range bad {
 		if err := validateUploadURL(raw); err == nil {

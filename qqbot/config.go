@@ -120,8 +120,9 @@ func (c *Config) Validate() error {
 			continue
 		}
 		u, err := url.Parse(raw)
-		if err != nil || u.Scheme == "" || u.Host == "" {
-			add("%s 必须是绝对地址（当前 %q）", name, raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			// 这里是用户配置的 API 域名，允许 http 以兼容本地测试端点；非 http(s) 直接拒绝。
+			add("%s 必须是 http/https 绝对地址（当前 %q）", name, raw)
 		}
 	}
 	if len(errs) > 0 {

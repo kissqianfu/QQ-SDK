@@ -232,6 +232,34 @@ func TestPutPartRetryAndReject(t *testing.T) {
 	}
 }
 
+// TestCheckPresignedURL 两条上传链路共用的预签名口径：https 任意主机、http 仅回环，
+// 私网/链路本地/未指定地址一律拒绝（SSRF 回归）。
+func TestCheckPresignedURL(t *testing.T) {
+	ok := []string{
+		"https://cos.example.com/part/0",
+		"http://127.0.0.1:8080/put/0",
+		"http://localhost/put/0",
+	}
+	for _, raw := range ok {
+		if err := checkPresignedURL(raw); err != nil {
+			t.Errorf("checkPresignedURL(%q) = %v, want nil", raw, err)
+		}
+	}
+	bad := []string{
+		"http://10.0.0.5/put/0",
+		"http://192.168.1.10/put/0",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://0.0.0.0/put/0",
+		"http://[fe80::1]/put/0",
+		"ftp://example.com/put/0",
+	}
+	for _, raw := range bad {
+		if err := checkPresignedURL(raw); err == nil {
+			t.Errorf("checkPresignedURL(%q) = nil, want error", raw)
+		}
+	}
+}
+
 // TestUploadPrepareErrors 验证预上传响应异常处理。
 func TestUploadPrepareErrors(t *testing.T) {
 	cases := []struct{ name, body string }{
