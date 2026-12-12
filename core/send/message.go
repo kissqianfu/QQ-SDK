@@ -369,12 +369,28 @@ func CheckHTTPS(field, raw string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return fmt.Errorf("send: %s 必须是 https 链接（当前 %q）", field, raw)
+		// raw 的 query 可能带 token，只回显脱敏后的 scheme://host/path。
+		return fmt.Errorf("send: %s 必须是 https 链接（当前 %q）", field, safeURL(raw))
 	}
 	if strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return fmt.Errorf("send: %s 含控制字符", field)
 	}
 	return nil
+}
+
+// safeURL 只保留 scheme://host/path，剥掉 userinfo、query、fragment，用于错误文案脱敏。
+// 解析失败时不回显原文（url.Parse 的报错会带上含 token 的原始输入）。
+func safeURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "<invalid-url>"
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
 }
 
 // urlLike 匹配带 scheme 的 URL 与 javascript:/data:/vbscript: 形态（大小写不敏感）。

@@ -81,6 +81,27 @@ func TestCardValidation(t *testing.T) {
 	}
 }
 
+// TestCheckHTTPSRedactsToken 错误信息不得把 query/userinfo 里的 token 写进宿主日志。
+func TestCheckHTTPSRedactsToken(t *testing.T) {
+	const secret = "super-secret-token-value"
+	err := CheckHTTPS("url", "http://example.com/card?token="+secret+"#frag")
+	if err == nil {
+		t.Fatal("CheckHTTPS(http) error = nil, want error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("错误信息泄露 token: %v", err)
+	}
+	if !strings.Contains(err.Error(), "url") || !strings.Contains(err.Error(), "example.com/card") {
+		t.Fatalf("错误信息应保留 field 与脱敏后的 host/path: %v", err)
+	}
+	if got := safeURL("https://u:pw@example.com/a.png?token=" + secret + "#frag"); got != "https://example.com/a.png" {
+		t.Fatalf("safeURL() = %q, want https://example.com/a.png", got)
+	}
+	if got := safeURL("https://example.com/a\x00?token=" + secret); strings.Contains(got, secret) {
+		t.Fatalf("safeURL(非法输入) = %q, 不应回显 token", got)
+	}
+}
+
 func TestKeyboardValidation(t *testing.T) {
 	ok := Keyboard{Rows: [][]Button{{{ID: "1", Label: "按钮", ActionType: 2, ActionData: "/help"}}}}
 	if err := Text("x").Keyboard(ok).Validate(); err != nil {
