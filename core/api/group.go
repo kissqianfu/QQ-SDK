@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"fmt"
+
+	"github.com/kissqianfu/QQ-SDK/core/qqtypes"
 )
 
-// GroupInfo 是群基本信息（GET /v2/groups/{group_openid}/info，30 QPM，白名单机器人可用）。
+// GroupInfo 是群基本信息（GET /v2/groups/{group_openid}/info，30 QPS，白名单机器人可用）。
 type GroupInfo struct {
 	GroupOpenID    string   `json:"group_openid"`
 	GroupName      string   `json:"group_name"`
@@ -15,6 +17,9 @@ type GroupInfo struct {
 	GroupMemberNum int      `json:"group_member_num"`  // 群成员人数
 	// UnionGroupOpenID 跨应用关联群 openid，当绑定了三方应用时有效（否则为空）。
 	UnionGroupOpenID string `json:"union_group_openid,omitempty"`
+	// OwnerOpenID 是群主 openid；OwnerUnionOpenID 是群主在应用/开放平台下的统一标识（如有）。
+	OwnerOpenID      string `json:"owner_openid,omitempty"`
+	OwnerUnionOpenID string `json:"owner_union_openid,omitempty"`
 }
 
 // GroupBotState 是机器人在指定群内的状态（GET /v2/groups/{group_openid}/bot_state，30 QPM）。
@@ -26,6 +31,36 @@ type GroupBotState struct {
 	RecvMsgSetting string `json:"recv_msg_setting"`
 	// MemberRole 机器人群成员角色：member 普通成员 / owner 群主 / admin 管理员。
 	MemberRole string `json:"member_role"`
+	// AdminPermissions 是机器人管理员权限项及群主授权状态（固定 3 项）。
+	AdminPermissions []qqtypes.BotPermissionItem `json:"admin_permissions,omitempty"`
+}
+
+// 群公告类型（官方 type 字段）。
+const (
+	GroupAnnounceTypeAnnouncement = "announcement" // 公告
+	GroupAnnounceTypeInstruction  = "instruction"  // 入群须知
+)
+
+// maxAnnounceLimit 是群公告列表单页上限（官方最大 50）。
+const maxAnnounceLimit = 50
+
+// GroupAnnouncement 是公告或入群须知（GET /v2/groups/{group_openid}/announces）。
+type GroupAnnouncement struct {
+	Content         string   `json:"content"`
+	PublishTime     string   `json:"publish_time"` // RFC3339
+	Pinned          bool     `json:"pinned"`       // 入群须知恒为 false
+	PublisherOpenID string   `json:"publisher_openid"`
+	PublisherName   string   `json:"publisher_name"`
+	ReadCount       int      `json:"read_count"` // 入群须知恒为 0
+	Images          []string `json:"images"`
+	// Type 取值见 GroupAnnounceType*。
+	Type string `json:"type"`
+}
+
+// GroupAnnounceList 是分页的群公告列表（公告与入群须知合并，按时间倒序）。
+type GroupAnnounceList struct {
+	Announces  []GroupAnnouncement `json:"announces"`
+	NextCursor string              `json:"next_cursor"` // 空串表示末页
 }
 
 // GroupRestrictSetting 是群禁言状态（GET /v2/groups/{group_openid}/restrict_chat_setting，
@@ -91,6 +126,31 @@ func (c *Client) GroupBotState(ctx context.Context, groupOpenID string) (*GroupB
 		return nil, fmt.Errorf("api: group bot state %s: %w", groupOpenID, err)
 	}
 	return &out, nil
+}
+
+// GroupAnnounces 分页查询群公告列表（GET /v2/groups/{group_openid}/announces，30 QPS，白名单机器人可用）。
+// cursor 首次传空，后续传上次响应的 NextCursor；limit 默认 10，最大 50。
+func (c *Client) GroupAnnounces(ctx context.Context, groupOpenID, cursor string, limit int) (*GroupAnnounceList, error) {
+	if groupOpenID == "" {
+		return nil, fmt.Errorf("api: group_openid 不能为空")
+	}
+	q := pageQuery(cursor, limit, maxAnnounceLimit)
+	var out GroupAnnounceList
+	if err := c.getJSON(ctx, groupPath(groupOpenID, "/announces"), q, &out); err != nil {
+		return nil, fmt.Errorf("api: group announces %s: %w", groupOpenID, err)
+	}
+	return &out, nil
+}
+
+// GroupAnnouncesAll 自动翻页拉取全部公告与入群须知（护栏见 paging.go）。
+func (c *Client) GroupAnnouncesAll(ctx context.Context, groupOpenID string) ([]GroupAnnouncement, error) {
+	return paginate(func(cursor string) ([]GroupAnnouncement, string, error) {
+		res, err := c.GroupAnnounces(ctx, groupOpenID, cursor, 0)
+		if err != nil {
+			return nil, "", err
+		}
+		return res.Announces, res.NextCursor, nil
+	})
 }
 
 // GroupRestrictSetting 查询群禁言状态（机器人需拥有群管理员身份）。

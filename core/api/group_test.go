@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -13,7 +14,7 @@ func TestGroupInfo(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		writeJSON(w, 200, `{"group_openid":"G1","group_name":"读书分享会","group_finger_memo":"每周共读一本好书","group_class_text":"文化","group_tags":["阅读","文学"],"group_member_num":256,"union_group_openid":"UG1"}`)
+		writeJSON(w, 200, `{"group_openid":"G1","group_name":"读书分享会","group_finger_memo":"每周共读一本好书","group_class_text":"文化","group_tags":["阅读","文学"],"group_member_num":256,"union_group_openid":"UG1","owner_openid":"O1","owner_union_openid":"UO1"}`)
 	})
 	c := newClient(t, srv, seededToken(t))
 
@@ -25,8 +26,8 @@ func TestGroupInfo(t *testing.T) {
 		len(info.GroupTags) != 2 || info.GroupClassText != "文化" {
 		t.Fatalf("info = %+v", info)
 	}
-	if info.UnionGroupOpenID != "UG1" {
-		t.Fatalf("UnionGroupOpenID = %q, want UG1", info.UnionGroupOpenID)
+	if info.UnionGroupOpenID != "UG1" || info.OwnerOpenID != "O1" || info.OwnerUnionOpenID != "UO1" {
+		t.Fatalf("union/owner = %+v", info)
 	}
 }
 
@@ -36,7 +37,7 @@ func TestGroupBotState(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		writeJSON(w, 200, `{"member_openid":"B1","joined_at":"2025-06-15T14:30:00+08:00","allow_proactive_msg":false,"recv_msg_setting":"only_mention","member_role":"member"}`)
+		writeJSON(w, 200, `{"member_openid":"B1","joined_at":"2025-06-15T14:30:00+08:00","allow_proactive_msg":false,"recv_msg_setting":"only_mention","member_role":"admin","admin_permissions":[{"permission":"remove_member","group_authorized":true},{"permission":"recall_others_message","group_authorized":true},{"permission":"at_all_members","group_authorized":false}]}`)
 	})
 	c := newClient(t, srv, seededToken(t))
 
@@ -44,11 +45,82 @@ func TestGroupBotState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GroupBotState() error = %v", err)
 	}
-	if st.MemberOpenID != "B1" || st.RecvMsgSetting != "only_mention" || st.MemberRole != "member" {
+	if st.MemberOpenID != "B1" || st.RecvMsgSetting != "only_mention" || st.MemberRole != "admin" {
 		t.Fatalf("state = %+v", st)
+	}
+	if len(st.AdminPermissions) != 3 || st.AdminPermissions[0].Permission != "remove_member" ||
+		!st.AdminPermissions[0].GroupAuthorized || st.AdminPermissions[2].GroupAuthorized {
+		t.Fatalf("admin_permissions = %+v", st.AdminPermissions)
 	}
 	if _, err := time.Parse("2006-01-02T15:04:05Z07:00", st.JoinedAt); err != nil {
 		t.Fatalf("joined_at 非 RFC3339: %v", err)
+	}
+}
+
+func TestGroupAnnounces(t *testing.T) {
+	var gotQuery string
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v2/groups/G1/announces" {
+			http.NotFound(w, r)
+			return
+		}
+		gotQuery = r.URL.RawQuery
+		writeJSON(w, 200, `{"announces":[
+			{"content":"入群须知","publish_time":"2026-12-03T16:20:34+08:00","pinned":false,"publisher_openid":"P1","publisher_name":"abc","read_count":0,"images":[],"type":"instruction"},
+			{"content":"公告","publish_time":"2026-12-03T16:31:08+08:00","pinned":true,"publisher_openid":"P2","publisher_name":"xyz","read_count":2,"images":["https://example.com/a.png"],"type":"announcement"}
+		],"next_cursor":"cur-2"}`)
+	})
+	c := newClient(t, srv, seededToken(t))
+
+	list, err := c.GroupAnnounces(context.Background(), "G1", "cur-1", 60)
+	if err != nil {
+		t.Fatalf("GroupAnnounces() error = %v", err)
+	}
+	if strings.Contains(gotQuery, "cursor=cur-1") == false || strings.Contains(gotQuery, "limit=50") == false {
+		t.Fatalf("query = %q, want cursor=cur-1&limit=50（limit 截到 50）", gotQuery)
+	}
+	if len(list.Announces) != 2 || list.NextCursor != "cur-2" {
+		t.Fatalf("list = %+v", list)
+	}
+	a := list.Announces[1]
+	if a.Type != GroupAnnounceTypeAnnouncement || !a.Pinned || a.ReadCount != 2 ||
+		len(a.Images) != 1 || a.PublisherOpenID != "P2" {
+		t.Fatalf("announcement = %+v", a)
+	}
+	if list.Announces[0].Type != GroupAnnounceTypeInstruction || list.Announces[0].Pinned {
+		t.Fatalf("instruction = %+v", list.Announces[0])
+	}
+}
+
+func TestGroupAnnouncesAll(t *testing.T) {
+	var cursors []string
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/groups/G1/announces" {
+			http.NotFound(w, r)
+			return
+		}
+		cursor := r.URL.Query().Get("cursor")
+		cursors = append(cursors, cursor)
+		switch cursor {
+		case "":
+			writeJSON(w, 200, `{"announces":[{"content":"a","type":"announcement"}],"next_cursor":"next"}`)
+		case "next":
+			writeJSON(w, 200, `{"announces":[{"content":"b","type":"instruction"}],"next_cursor":""}`)
+		default:
+			t.Errorf("unexpected cursor %q", cursor)
+		}
+	})
+	c := newClient(t, srv, seededToken(t))
+
+	all, err := c.GroupAnnouncesAll(context.Background(), "G1")
+	if err != nil {
+		t.Fatalf("GroupAnnouncesAll() error = %v", err)
+	}
+	if len(all) != 2 || all[0].Content != "a" || all[1].Content != "b" {
+		t.Fatalf("all = %+v", all)
+	}
+	if len(cursors) != 2 || cursors[0] != "" || cursors[1] != "next" {
+		t.Fatalf("cursors = %v", cursors)
 	}
 }
 
@@ -98,5 +170,8 @@ func TestGroupEmptyOpenID(t *testing.T) {
 	}
 	if _, err := c.GroupRestrictSetting(context.Background(), ""); err == nil {
 		t.Fatal("GroupRestrictSetting(\"\") error = nil, want 校验错误")
+	}
+	if _, err := c.GroupAnnounces(context.Background(), "", "", 0); err == nil {
+		t.Fatal("GroupAnnounces(\"\") error = nil, want 校验错误")
 	}
 }

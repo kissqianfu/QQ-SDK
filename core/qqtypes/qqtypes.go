@@ -25,6 +25,25 @@ type User struct {
 // AuthPrefix 是 Authorization 头与 WS Identify/Resume token 的固定前缀（官方协议要求）。
 const AuthPrefix = "QQBot "
 
+// 群机器人管理员权限项取值（bot_state 与权限变更事件共用）。
+const (
+	BotPermissionRemoveMember    = "remove_member"
+	BotPermissionRecallOthersMsg = "recall_others_message"
+	BotPermissionAtAllMembers    = "at_all_members"
+)
+
+// BotPermissionItem 是机器人管理员权限项及群主授权状态。
+type BotPermissionItem struct {
+	Permission      string `json:"permission"`
+	GroupAuthorized bool   `json:"group_authorized"`
+}
+
+// BotPermissionChange 是权限变更事件中的单项变更。
+type BotPermissionChange struct {
+	Permission string `json:"permission"`
+	Enabled    bool   `json:"enabled"`
+}
+
 // timeMilliThreshold 是"Unix 秒 vs 毫秒"启发式分界（>1e12 只可能是毫秒）。
 const timeMilliThreshold = 1_000_000_000_000
 
