@@ -361,3 +361,56 @@ func TestParseNov18ListenerFields(t *testing.T) {
 		t.Fatalf("AuthorizeData.Switch = %v, want nil", ad)
 	}
 }
+
+// TestParseGroupBotChange 覆盖 2026-12-11 新增的 4 类群机器人状态/权限变更事件。
+func TestParseGroupBotChange(t *testing.T) {
+	raws := []string{
+		`{"id":"EV-P1","op":0,"t":"GROUP_BOT_PROACTIVE_MSG_CHANGE","d":{
+			"timestamp":1796119332,"group_openid":"g1","bot_openid":"bot1","op_member_openid":"op1",
+			"allow_proactive_msg":false,"previous_allow_proactive_msg":true}}`,
+		`{"id":"EV-P2","op":0,"t":"GROUP_BOT_RECV_SCOPE_CHANGE","d":{
+			"timestamp":1796119332,"group_openid":"g1","bot_openid":"bot1","op_member_openid":"op1",
+			"recv_msg_setting":"all","previous_recv_msg_setting":"only_mention"}}`,
+		`{"id":"EV-P3","op":0,"t":"GROUP_MEMBER_ROLE_CHANGE","d":{
+			"timestamp":1796119332,"group_openid":"g1","member_openid":"bot1","op_member_openid":"op1",
+			"member_role":"admin","previous_member_role":"member",
+			"admin_permissions":[{"permission":"remove_member","group_authorized":true}]}}`,
+		`{"id":"EV-P4","op":0,"t":"GROUP_BOT_PERMISSION_CHANGE","d":{
+			"timestamp":1796119332,"group_openid":"g1","bot_openid":"bot1","op_member_openid":"op1",
+			"changes":[{"permission":"recall_others_message","enabled":true}]}}`,
+	}
+	for i, raw := range raws {
+		ev, err := Parse([]byte(raw))
+		if err != nil {
+			t.Fatalf("case %d Parse() error = %v", i, err)
+		}
+		if ev.Scene != SceneGroup || ev.TargetID != "g1" || ev.Sender.ID != "op1" {
+			t.Fatalf("case %d scene/target/sender = %d/%q/%q", i, ev.Scene, ev.TargetID, ev.Sender.ID)
+		}
+		if ev.Timestamp.IsZero() || ev.GroupBotChange == nil || ev.GroupBotChange.OpMemberOpenID != "op1" {
+			t.Fatalf("case %d timestamp/change = %v/%+v", i, ev.Timestamp, ev.GroupBotChange)
+		}
+		if len(ev.ReplyAnchors()) != 0 {
+			t.Fatalf("case %d 控制事件不应有回复锚点", i)
+		}
+	}
+	ev1, _ := Parse([]byte(raws[0]))
+	if ev1.GroupBotChange.AllowProactiveMsg || !ev1.GroupBotChange.PreviousAllowProactiveMsg || ev1.GroupBotChange.BotOpenID != "bot1" {
+		t.Fatalf("proactive change = %+v", ev1.GroupBotChange)
+	}
+	ev2, _ := Parse([]byte(raws[1]))
+	if ev2.GroupBotChange.RecvMsgSetting != "all" || ev2.GroupBotChange.PreviousRecvMsgSetting != "only_mention" {
+		t.Fatalf("recv scope change = %+v", ev2.GroupBotChange)
+	}
+	ev3, _ := Parse([]byte(raws[2]))
+	if ev3.GroupBotChange.MemberOpenID != "bot1" || ev3.GroupBotChange.MemberRole != "admin" ||
+		ev3.GroupBotChange.PreviousMemberRole != "member" || len(ev3.GroupBotChange.AdminPermissions) != 1 ||
+		!ev3.GroupBotChange.AdminPermissions[0].GroupAuthorized {
+		t.Fatalf("role change = %+v", ev3.GroupBotChange)
+	}
+	ev4, _ := Parse([]byte(raws[3]))
+	if len(ev4.GroupBotChange.Changes) != 1 || ev4.GroupBotChange.Changes[0].Permission != "recall_others_message" ||
+		!ev4.GroupBotChange.Changes[0].Enabled {
+		t.Fatalf("permission change = %+v", ev4.GroupBotChange)
+	}
+}

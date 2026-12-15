@@ -157,7 +157,8 @@ func fillInteraction(ev *Event, d dispatchData, envID string) {
 func resolveSender(d dispatchData, ev *Event) Sender {
 	sender := d.Author.sender(ev.Scene)
 	switch ev.Type {
-	case GroupAddRobot, GroupDelRobot, GroupMsgReject:
+	case GroupAddRobot, GroupDelRobot, GroupMsgReject,
+		GroupBotProactiveMsgChange, GroupBotRecvScopeChange, GroupMemberRoleChange, GroupBotPermissionChange:
 		// 这些事件体只有 op_member_openid（操作成员），author 缺失。
 		if id := d.OpMemberOpenID; id != "" {
 			return Sender{ID: id}
@@ -182,6 +183,8 @@ func fillTypeSpecific(ev *Event, d dispatchData) {
 		ev.JoinRequest = d.joinRequest()
 	case SubscribeMessageStatus:
 		ev.SubscribeResults = d.subscribeResults()
+	case GroupBotProactiveMsgChange, GroupBotRecvScopeChange, GroupMemberRoleChange, GroupBotPermissionChange:
+		ev.GroupBotChange = d.groupBotChange()
 	case InteractionCreate:
 		ev.ChatType = d.ChatType
 		ev.ApplicationID = d.ApplicationID
@@ -248,6 +251,17 @@ type dispatchData struct {
 
 	// INTERACTION_CREATE 的 data（含 resolved）
 	Data *interactionData `json:"data"`
+
+	// 2026-12-11 新增的 4 类群机器人状态/权限变更事件。
+	BotOpenID                 string                        `json:"bot_openid"`
+	AllowProactiveMsg         bool                          `json:"allow_proactive_msg"`
+	PreviousAllowProactiveMsg bool                          `json:"previous_allow_proactive_msg"`
+	RecvMsgSetting            string                        `json:"recv_msg_setting"`
+	PreviousRecvMsgSetting    string                        `json:"previous_recv_msg_setting"`
+	MemberRole                string                        `json:"member_role"`
+	PreviousMemberRole        string                        `json:"previous_member_role"`
+	AdminPermissions          []qqtypes.BotPermissionItem   `json:"admin_permissions"`
+	PermissionChanges         []qqtypes.BotPermissionChange `json:"changes"`
 }
 
 // verifyInfoData 是入群申请的验证信息。
@@ -583,6 +597,23 @@ func (d dispatchData) joinRequest() *JoinRequest {
 		jr.AutoApprovedStrategyID = d.AutoApproved.StrategyID
 	}
 	return jr
+}
+
+// groupBotChange 归一化 4 类群机器人状态/权限变更事件的事件体。
+func (d dispatchData) groupBotChange() *GroupBotChange {
+	return &GroupBotChange{
+		BotOpenID:                 d.BotOpenID,
+		MemberOpenID:              d.MemberOpenID,
+		OpMemberOpenID:            d.OpMemberOpenID,
+		AllowProactiveMsg:         d.AllowProactiveMsg,
+		PreviousAllowProactiveMsg: d.PreviousAllowProactiveMsg,
+		RecvMsgSetting:            d.RecvMsgSetting,
+		PreviousRecvMsgSetting:    d.PreviousRecvMsgSetting,
+		MemberRole:                d.MemberRole,
+		PreviousMemberRole:        d.PreviousMemberRole,
+		AdminPermissions:          d.AdminPermissions,
+		Changes:                   d.PermissionChanges,
+	}
 }
 
 // subscribeResults 归一化 SUBSCRIBE_MESSAGE_STATUS 的 result[]。

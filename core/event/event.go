@@ -3,7 +3,11 @@
 // 追踪 id 等业务字段由业务 adapter 自己补；SDK 只保证协议字段正确。
 package event
 
-import "time"
+import (
+	"time"
+
+	"github.com/kissqianfu/QQ-SDK/core/qqtypes"
+)
 
 // Scene 是会话场景。
 type Scene uint8
@@ -43,6 +47,14 @@ const (
 	GroupMsgReceive Type = "GROUP_MSG_RECEIVE"
 	// GroupMsgReject 是群消息被拒收/拉黑。
 	GroupMsgReject Type = "GROUP_MSG_REJECT"
+	// GroupBotProactiveMsgChange 是机器人主动消息开关变更。
+	GroupBotProactiveMsgChange Type = "GROUP_BOT_PROACTIVE_MSG_CHANGE"
+	// GroupBotRecvScopeChange 是机器人接收消息范围变更。
+	GroupBotRecvScopeChange Type = "GROUP_BOT_RECV_SCOPE_CHANGE"
+	// GroupMemberRoleChange 是群成员（机器人）角色变更。
+	GroupMemberRoleChange Type = "GROUP_MEMBER_ROLE_CHANGE"
+	// GroupBotPermissionChange 是机器人管理员权限项变更。
+	GroupBotPermissionChange Type = "GROUP_BOT_PERMISSION_CHANGE"
 	// FriendAdd 是添加好友。
 	FriendAdd Type = "FRIEND_ADD"
 	// FriendDel 是删除好友。
@@ -170,6 +182,9 @@ type Event struct {
 	// JoinRequest 仅 GROUP_JOIN_REQUEST（JoinRequestID 是审批接口必填参数）。
 	JoinRequest *JoinRequest
 
+	// GroupBotChange 仅 2026-12-11 新增的 4 类群机器人状态/权限变更事件有值。
+	GroupBotChange *GroupBotChange
+
 	// SubscribeResults 仅 SUBSCRIBE_MESSAGE_STATUS：每个订阅模板的授权结果。
 	SubscribeResults []SubscribeResult
 
@@ -251,6 +266,28 @@ type VerifyInfo struct {
 type VerifyQA struct {
 	Question string
 	Answer   string
+}
+
+// GroupBotChange 是 4 类群机器人状态/权限变更事件的归一化载荷。
+// 按事件类型只填相关字段：主动消息开关 / 接收范围 / 成员角色 / 管理员权限项。
+type GroupBotChange struct {
+	// BotOpenID 是机器人 openid（角色变更事件用 MemberOpenID）。
+	BotOpenID      string
+	MemberOpenID   string
+	OpMemberOpenID string // 操作者 openid
+	// AllowProactiveMsg / PreviousAllowProactiveMsg 是主动消息开关变更前后值。
+	AllowProactiveMsg         bool
+	PreviousAllowProactiveMsg bool
+	// RecvMsgSetting / PreviousRecvMsgSetting 是接收范围变更前后值。
+	RecvMsgSetting         string
+	PreviousRecvMsgSetting string
+	// MemberRole / PreviousMemberRole 是角色变更前后值。
+	MemberRole         string
+	PreviousMemberRole string
+	// AdminPermissions 是角色变更携带的权限快照（查询失败时为空）。
+	AdminPermissions []qqtypes.BotPermissionItem
+	// Changes 是本次变更的权限项（一次操作可能改多项）。
+	Changes []qqtypes.BotPermissionChange
 }
 
 // SubscribeResult 是订阅消息授权状态（官方 SubscribeMsgTemplateResult）。
