@@ -60,6 +60,18 @@ func TestIsAnchorRejected(t *testing.T) {
 	}
 }
 
+func TestRecallResults(t *testing.T) {
+	if !(&APIError{Code: 40064009}).IsRecalledByOther() {
+		t.Fatal("40064009 应判为被其他成员撤回")
+	}
+	if !(&APIError{Code: 40064010}).IsRecalledBySelf() {
+		t.Fatal("40064010 应判为已被本机器人撤回")
+	}
+	if (&APIError{Code: 40064009}).IsRecalledBySelf() || (&APIError{Code: 40064010}).IsRecalledByOther() {
+		t.Fatal("两个撤回错误码不应互相误判")
+	}
+}
+
 func TestIsRateLimited(t *testing.T) {
 	if !(&APIError{Code: 40034100}).IsRateLimited() {
 		t.Fatal("40034100 应判为频控")

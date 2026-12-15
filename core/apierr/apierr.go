@@ -49,6 +49,10 @@ const (
 	// 频控类错误码（IsRateLimited）。
 	codeRateLimited       = 40034100 // 通用消息频控
 	codeStreamRateLimited = 50002    // 流式消息接口频率限制
+
+	// 群消息撤回结果错误码（2026-11-27 官方补充）。
+	codeRecallByOther = 40064009 // 已被其他成员撤回
+	codeRecallBySelf  = 40064010 // 已被本机器人撤回，重复操作无效
 )
 
 // APIError 是平台返回的错误（HTTP 非 2xx 或业务错误码）。
@@ -98,6 +102,12 @@ func (e *APIError) IsAnchorRejected() bool {
 	}
 	return false
 }
+
+// IsRecalledByOther 表示群消息已被其他成员撤回（40064009）。
+func (e *APIError) IsRecalledByOther() bool { return e.Code == codeRecallByOther }
+
+// IsRecalledBySelf 表示群消息已被本机器人撤回（40064010），重复撤回无效。
+func (e *APIError) IsRecalledBySelf() bool { return e.Code == codeRecallBySelf }
 
 // IsRateLimited 表示触发频控（平台错误码或 HTTP 429）。
 // 40034100 是通用消息频控；50002 是流式消息接口的频率限制。
