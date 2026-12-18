@@ -29,29 +29,34 @@ const (
 	interactionsPath = "/interactions"
 )
 
-// itemPath 拼「前缀 + 单个 ID + 后缀」，全包唯一的转义点。
-// "." / ".." 是 URL 的路径语义字符，url.PathEscape 不会转义它们，必须显式编码，
-// 否则 Target.ID = ".." 能把请求改写到同主机的其他路径。
-func itemPath(prefix, id, suffix string) string {
-	if id == "." || id == ".." {
-		id = strings.ReplaceAll(id, ".", "%2E")
+// escapeSegment 转义单个路径段。url.PathEscape 不编码 "."/".."，先把点替换掉再转义，
+// 避免产生裸点段被网关按 dot-segment 归一化、把请求改写到同主机其他路径。
+// 输出为双重编码（%2E 再转义成 %252E），解码一次后不再是点，同样安全。
+func escapeSegment(s string) string {
+	if s == "." || s == ".." {
+		s = strings.ReplaceAll(s, ".", "%2E")
 	}
-	return prefix + "/" + url.PathEscape(id) + suffix
+	return url.PathEscape(s)
+}
+
+// itemPath 拼「前缀 + 单个 ID + 后缀」，全包唯一的转义点。
+func itemPath(prefix, id, suffix string) string {
+	return prefix + "/" + escapeSegment(id) + suffix
 }
 
 // groupMemberPath 拼 /v2/groups/{group_openid}/members/{member_openid}（两段均转义）。
 func groupMemberPath(groupOpenID, memberOpenID string) string {
-	return itemPath(groupsPath, groupOpenID, "/members/"+url.PathEscape(memberOpenID))
+	return itemPath(groupsPath, groupOpenID, "/members/"+escapeSegment(memberOpenID))
 }
 
 // approvalJoinRequestPath 拼 /v2/groups/{group_openid}/approval_join_request/{member_openid}。
 func approvalJoinRequestPath(groupOpenID, memberOpenID string) string {
-	return itemPath(groupsPath, groupOpenID, "/approval_join_request/"+url.PathEscape(memberOpenID))
+	return itemPath(groupsPath, groupOpenID, "/approval_join_request/"+escapeSegment(memberOpenID))
 }
 
 // sceneMessagePath 拼「场景路径 + /messages/{msg_id}」（撤回等消息维度资源，msg_id 转义）。
 func sceneMessagePath(scene event.Scene, targetID, msgID string) (string, error) {
-	return scenePath(scene, targetID, "/messages/"+url.PathEscape(msgID))
+	return scenePath(scene, targetID, "/messages/"+escapeSegment(msgID))
 }
 
 // groupPath 拼 /v2/groups/{group_openid} + 后缀。

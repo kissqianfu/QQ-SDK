@@ -63,9 +63,9 @@ type MaterialList struct {
 	Total      uint64          `json:"total"`
 }
 
-// MaterialPrepare 申请素材上传（POST /v2/media-images/prepare）。
+// PrepareMaterial 申请素材上传（POST /v2/media-images/prepare）。
 // 本地先校验格式/扩展名/大小并计算 md5、sha1。
-func (c *Client) MaterialPrepare(ctx context.Context, fileName, contentType string, data []byte) (*MaterialUploadTicket, error) {
+func (c *Client) PrepareMaterial(ctx context.Context, fileName, contentType string, data []byte) (*MaterialUploadTicket, error) {
 	if err := validateMaterial(fileName, contentType, data); err != nil {
 		return nil, err
 	}
@@ -93,9 +93,9 @@ func validateUploadURL(raw string) error {
 	return qqtypes.ValidatePresignedURL("api: 预签名上传地址", raw)
 }
 
-// MaterialPut 用预签名 URL 直传图片二进制，返回 COS ETag（去掉引号，即文件 MD5）。
+// PutMaterial 用预签名 URL 直传图片二进制，返回 COS ETag（去掉引号，即文件 MD5）。
 // Content-Type 必须与 prepare 时声明的一致，否则 COS 返回 403；传输错误/5xx 重试。
-func (c *Client) MaterialPut(ctx context.Context, presignedURL, contentType string, data []byte) (string, error) {
+func (c *Client) PutMaterial(ctx context.Context, presignedURL, contentType string, data []byte) (string, error) {
 	if presignedURL == "" {
 		return "", fmt.Errorf("api: material presigned_url 不能为空")
 	}
@@ -129,9 +129,9 @@ func (c *Client) MaterialPut(ctx context.Context, presignedURL, contentType stri
 	return etag, nil
 }
 
-// MaterialComplete 完成素材上传（POST /v2/media-images/complete）。
-// md5Hex 是 MaterialPut 返回的 ETag。
-func (c *Client) MaterialComplete(ctx context.Context, uploadID, md5Hex string) (*MaterialImage, error) {
+// CompleteMaterial 完成素材上传（POST /v2/media-images/complete）。
+// md5Hex 是 PutMaterial 返回的 ETag。
+func (c *Client) CompleteMaterial(ctx context.Context, uploadID, md5Hex string) (*MaterialImage, error) {
 	if uploadID == "" || md5Hex == "" {
 		return nil, fmt.Errorf("api: material complete 需要 upload_id 与 md5")
 	}
@@ -148,15 +148,15 @@ func (c *Client) MaterialComplete(ctx context.Context, uploadID, md5Hex string) 
 
 // UploadMaterial 一次完成素材上传三连（prepare → PUT → complete），返回图片引用。
 func (c *Client) UploadMaterial(ctx context.Context, fileName, contentType string, data []byte) (*MaterialImage, error) {
-	ticket, err := c.MaterialPrepare(ctx, fileName, contentType, data)
+	ticket, err := c.PrepareMaterial(ctx, fileName, contentType, data)
 	if err != nil {
 		return nil, err
 	}
-	etag, err := c.MaterialPut(ctx, ticket.PresignedURL, contentType, data)
+	etag, err := c.PutMaterial(ctx, ticket.PresignedURL, contentType, data)
 	if err != nil {
 		return nil, err
 	}
-	return c.MaterialComplete(ctx, ticket.UploadID, etag)
+	return c.CompleteMaterial(ctx, ticket.UploadID, etag)
 }
 
 // ListMaterials 查询有效素材图片（GET /v2/media-images?cursor=...），按上传时间倒序。

@@ -7,7 +7,8 @@ import (
 
 	"github.com/kissqianfu/QQ-SDK/core/api"
 	"github.com/kissqianfu/QQ-SDK/core/event"
-	"github.com/kissqianfu/QQ-SDK/core/transport/webhook"
+	"github.com/kissqianfu/QQ-SDK/core/transport"
+	"github.com/kissqianfu/QQ-SDK/internal/transport/webhook"
 )
 
 const (
@@ -21,8 +22,10 @@ type Client struct {
 	api    *api.Client
 	events chan *event.Event
 	done   chan struct{} // Run 退出（或从未 Run 就 Close）时关闭
-	// wh 是 webhook 模式的回调处理器；其余模式为 nil（见 ingress.go）。
+	// wh 是内置 webhook 通道的处理器；仅 NewWebhook 时非 nil（见 ingress.go）。
 	wh *webhook.Handler
+	// tr 是接入通道：NewWS 内置或 New(cfg.Transport) 自定义；纯 REST 为 nil。
+	tr transport.Transport
 	// stop 在收尾时先于 events 关闭，用于中止在途投递。
 	stop chan struct{}
 
@@ -39,12 +42,58 @@ type Client struct {
 	eventsClosed bool
 }
 
-// New 只校验配置并构造 REST 客户端（按需装配内置通道），不建立连接。
+// New 构造纯 REST 或自定义 Transport 的门面；不建立连接。
+// 需要内置接入通道时用 NewWS / NewWebhook。
 func New(cfg Config) (*Client, error) {
+	apiClient, err := newAPIClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return newClient(cfg, apiClient, cfg.Transport, nil), nil
+}
+
+// NewWS 构造使用内置 WebSocket 通道的门面（心跳/重连/Resume 由 SDK 管理）；不连接网关。
+func NewWS(cfg Config, opts WSConfig) (*Client, error) {
+	if cfg.Transport != nil {
+		return nil, errors.New("qqbot: NewWS 已内置 WebSocket 通道，Config.Transport 必须为空")
+	}
+	apiClient, err := newAPIClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	tr, err := newWSTransport(cfg, opts, apiClient)
+	if err != nil {
+		_ = apiClient.Close()
+		return nil, err
+	}
+	return newClient(cfg, apiClient, tr, nil), nil
+}
+
+// NewWebhook 构造使用内置 Webhook 回调通道的门面；回调处理器经 WebhookHTTPHandler() 获取。
+func NewWebhook(cfg Config, opts WebhookConfig) (*Client, error) {
+	if cfg.Transport != nil {
+		return nil, errors.New("qqbot: NewWebhook 已内置 Webhook 通道，Config.Transport 必须为空")
+	}
+	apiClient, err := newAPIClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	c := newClient(cfg, apiClient, nil, nil)
+	h, err := newWebhookHandler(cfg, opts, c.onWebhookEvent)
+	if err != nil {
+		_ = apiClient.Close()
+		return nil, err
+	}
+	c.wh = h
+	return c, nil
+}
+
+// newAPIClient 是 Config → api.Config 的唯一映射点，校验失败直接返回。
+func newAPIClient(cfg Config) (*api.Client, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	apiClient, err := api.New(api.Config{
+	return api.New(api.Config{
 		AppID:     cfg.AppID,
 		AppSecret: cfg.AppSecret,
 		HTTP:      cfg.HTTP,
@@ -58,25 +107,23 @@ func New(cfg Config) (*Client, error) {
 		Retry:              cfg.Retry,
 		MaxContentLen:      cfg.MaxContentLen,
 	})
-	if err != nil {
-		return nil, err
-	}
-	c := &Client{
+}
+
+// newClient 组装门面实例（不装配通道，由各构造函数传入 tr / wh）。
+func newClient(cfg Config, apiClient *api.Client, tr transport.Transport, wh *webhook.Handler) *Client {
+	return &Client{
 		cfg:    cfg,
 		api:    apiClient,
+		tr:     tr,
+		wh:     wh,
 		events: make(chan *event.Event, eventBuffer),
 		done:   make(chan struct{}),
 		stop:   make(chan struct{}),
 	}
-	if err := c.buildIngress(); err != nil {
-		_ = apiClient.Close() // 装配失败也要释放 REST 客户端（Close 幂等）
-		return nil, err
-	}
-	return c, nil
 }
 
 // Run 阻塞运行接入通道，把事件写入 Events()；ctx 取消后优雅退出并关闭事件通道。
-// 同一 Client 只允许 Run 一次；ws 模式委托 transport.Run，webhook 模式只等取消。
+// 同一 Client 只允许 Run 一次；内置 ws 委托 transport.Run，webhook 模式只等取消。
 func (c *Client) Run(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -92,15 +139,15 @@ func (c *Client) Run(ctx context.Context) error {
 	defer cancel()
 	defer c.endRun()
 
-	if c.cfg.Transport == nil && c.wh == nil {
+	if c.tr == nil && c.wh == nil {
 		// 没有接入通道：endRun 的 defer 会 finalize，事件通道随之关闭。
-		return errors.New("qqbot: 接入通道未配置（Config.Mode 或 Config.Transport），无法 Run")
+		return errors.New("qqbot: 接入通道未配置（请用 NewWS / NewWebhook，或为 New 设置 Config.Transport）")
 	}
 
 	if c.wh != nil {
 		return c.runWebhook(runCtx)
 	}
-	return c.cfg.Transport.Run(runCtx, c.wsEmit(runCtx))
+	return c.tr.Run(runCtx, c.wsEmit(runCtx))
 }
 
 // beginRun 做"只允许一次 Run"的登记；ok=false 表示 Client 已关闭（Run 应静默返回）。
@@ -134,8 +181,8 @@ func (c *Client) endRun() {
 // Events 返回只读事件通道；Run 返回后（或 Close 后从未 Run）SDK 负责关闭，业务只 range。
 func (c *Client) Events() <-chan *event.Event { return c.events }
 
-// Sender 返回发送接口（REST 客户端：发消息 / Me / 素材等全部 REST 能力）。
-func (c *Client) Sender() *api.Client { return c.api }
+// Sender 返回 REST 客户端（发消息 / Me / 素材等全部 REST 能力）。
+func (c *Client) Sender() *APIClient { return c.api }
 
 // Close 幂等关闭：取消 Run 的 ctx，并等待 Run 退出（事件通道随之关闭）。
 // 从未 Run 过就 Close 时，事件通道立即关闭，消费者 range 直接结束。

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestUserInfo(t *testing.T) {
+func TestGetUserInfo(t *testing.T) {
 	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v2/users/U1/info" {
 			http.NotFound(w, r)
@@ -19,9 +19,9 @@ func TestUserInfo(t *testing.T) {
 	})
 	c := newClient(t, srv, seededToken(t))
 
-	info, err := c.UserInfo(context.Background(), "U1")
+	info, err := c.GetUserInfo(context.Background(), "U1")
 	if err != nil {
-		t.Fatalf("UserInfo() error = %v", err)
+		t.Fatalf("GetUserInfo() error = %v", err)
 	}
 	if info.Username != "笑😊心❤️" || !info.AllowProactiveMsg || info.UnionOpenID != "uo-1" {
 		t.Fatalf("info = %+v", info)
@@ -31,9 +31,9 @@ func TestUserInfo(t *testing.T) {
 	}
 }
 
-func TestUserInfoEmptyOpenID(t *testing.T) {
+func TestGetUserInfoEmptyOpenID(t *testing.T) {
 	c := newClient(t, testServer(t, func(w http.ResponseWriter, _ *http.Request) {}), seededToken(t))
-	if _, err := c.UserInfo(context.Background(), ""); err == nil {
+	if _, err := c.GetUserInfo(context.Background(), ""); err == nil {
 		t.Fatal("空 user_openid 应报错")
 	}
 }

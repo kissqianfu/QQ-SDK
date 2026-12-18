@@ -30,7 +30,7 @@ func TestSendIsWakeupAndForceVerifyImage(t *testing.T) {
 	})
 	c := newClient(t, srv, token.NewMemory())
 
-	msg := send.Markdown("![img](https://example.com/a.png)").ForceVerifyImageResource(true)
+	msg := send.NewMarkdown("![img](https://example.com/a.png)").ForceVerifyImageResource(true)
 	if _, err := c.Send(context.Background(), Target{Scene: event.SceneC2C, ID: "u1"}, msg); err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
@@ -48,7 +48,7 @@ func TestSendIsWakeupAndForceVerifyImage(t *testing.T) {
 	// 互动召回：is_wakeup=true 且必须没有 msg_id/event_id 锚点。
 	gotBody = nil
 	if _, err := c.Send(context.Background(), Target{Scene: event.SceneC2C, ID: "u1"},
-		send.Text("好久不见").IsWakeup(true).Seq(3)); err != nil {
+		send.NewText("好久不见").IsWakeup(true).Seq(3)); err != nil {
 		t.Fatalf("Send(wakeup) error = %v", err)
 	}
 	if gotBody["is_wakeup"] != true {
@@ -79,7 +79,7 @@ func TestSendKeyboardAnchorAndRoleIDs(t *testing.T) {
 		{ID: "b2", Label: "管理员", ActionType: 1, ActionData: "x", SpecifyRoleIDs: []string{"r1"}},
 	}}}
 	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Markdown("hi").Keyboard(kb).ReplyTo("msg-1", 1)); err != nil {
+		send.NewMarkdown("hi").Keyboard(kb).ReplyTo("msg-1", 1)); err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
 

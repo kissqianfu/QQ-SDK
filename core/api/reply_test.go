@@ -49,7 +49,7 @@ func TestSendReplyFallsBackOnAnchorRejected(t *testing.T) {
 
 	res, err := c.SendReply(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
 		anchorTestEvent(),
-		func() *send.Message { return send.Markdown("收到") },
+		func() *send.Message { return send.NewMarkdown("收到") },
 		ReplyOptions{Seq: send.NewMemorySeq()})
 	if err != nil {
 		t.Fatalf("SendReply() error = %v", err)
@@ -92,7 +92,7 @@ func TestSendReplyFallsBackOnEventIDLimitExceeded(t *testing.T) {
 
 	res, err := c.SendReply(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
 		anchorTestEvent(),
-		func() *send.Message { return send.Markdown("收到") },
+		func() *send.Message { return send.NewMarkdown("收到") },
 		ReplyOptions{Seq: send.NewMemorySeq()})
 	if err != nil {
 		t.Fatalf("SendReply() error = %v", err)
@@ -123,7 +123,7 @@ func TestSendReplyDuplicateCountsAsSuccess(t *testing.T) {
 
 	res, err := c.SendReply(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
 		anchorTestEvent(),
-		func() *send.Message { return send.Markdown("收到") },
+		func() *send.Message { return send.NewMarkdown("收到") },
 		ReplyOptions{Seq: send.NewMemorySeq()})
 	if err != nil {
 		t.Fatalf("40054005 应视为成功，error = %v", err)
@@ -151,7 +151,7 @@ func TestSendReplyStopsOnNonAnchorError(t *testing.T) {
 
 	_, err := c.SendReply(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
 		anchorTestEvent(),
-		func() *send.Message { return send.Markdown("收到") },
+		func() *send.Message { return send.NewMarkdown("收到") },
 		ReplyOptions{})
 	if err == nil {
 		t.Fatal("内容违规应返回错误")
@@ -168,12 +168,12 @@ func TestSendReplyNoAnchorAndMaxAttempts(t *testing.T) {
 
 	// 未知事件没有锚点。
 	if _, err := c.SendReply(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		&event.Event{Type: "UNKNOWN"}, func() *send.Message { return send.Text("x") }, ReplyOptions{}); err == nil {
+		&event.Event{Type: "UNKNOWN"}, func() *send.Message { return send.NewText("x") }, ReplyOptions{}); err == nil {
 		t.Fatal("无锚点应报错")
 	}
 	// nil 参数。
 	if _, err := c.SendReply(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"}, nil,
-		func() *send.Message { return send.Text("x") }, ReplyOptions{}); err == nil {
+		func() *send.Message { return send.NewText("x") }, ReplyOptions{}); err == nil {
 		t.Fatal("nil event 应报错")
 	}
 	if _, err := c.SendReply(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},

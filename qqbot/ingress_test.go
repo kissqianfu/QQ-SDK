@@ -1,7 +1,7 @@
 package qqbot
 
-// ingress_test.go 覆盖门面内置双通道（方案 B）：
-// 配置校验、ws 注入、webhook 事件投递、满载关闭不死锁。
+// ingress_test.go 覆盖门面双通道装配：
+// 构造器校验、WS 装配、Webhook 回调投递、去重钩子、满载关闭不死锁。
 
 import (
 	"bytes"
@@ -14,102 +14,43 @@ import (
 	"strconv"
 	"testing"
 	"time"
-
-	"github.com/kissqianfu/QQ-SDK/core/event"
-	"github.com/kissqianfu/QQ-SDK/core/transport/webhook"
-	"github.com/kissqianfu/QQ-SDK/core/transport/ws"
 )
 
-func TestConfigModeValidation(t *testing.T) {
-	base := Config{AppID: "app", AppSecret: "secret"}
-	cases := []struct {
-		name string
-		cfg  Config
-	}{
-		{"非法 Mode", func() Config { c := base; c.Mode = "mqtt"; return c }()},
-		{"Mode 与 Transport 互斥", func() Config {
-			c := base
-			c.Mode = ModeWS
-			c.Transport = &fakeTransport{}
-			return c
-		}()},
-		{"空 Mode 却传 WSOptions", func() Config { c := base; c.WSOptions = &ws.Options{}; return c }()},
-		{"ws 模式却传 WebhookOptions", func() Config {
-			c := base
-			c.Mode = ModeWS
-			c.WebhookOptions = &webhook.Options{}
-			return c
-		}()},
-		{"webhook 模式却传 WSOptions", func() Config {
-			c := base
-			c.Mode = ModeWebhook
-			c.WSOptions = &ws.Options{}
-			return c
-		}()},
-		{"webhook 自行设置 OnEvent", func() Config {
-			c := base
-			c.Mode = ModeWebhook
-			c.WebhookOptions = &webhook.Options{OnEvent: func(context.Context, *event.Event) {}}
-			return c
-		}()},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.cfg.Validate(); err == nil {
-				t.Fatalf("Validate(%s) = nil, want error", tc.name)
-			}
-		})
-	}
-
-	// 合法组合。
-	valid := []Config{
-		base,
-		func() Config { c := base; c.Mode = ModeWS; return c }(),
-		func() Config { c := base; c.Mode = ModeWebhook; return c }(),
-	}
-	for i, cfg := range valid {
-		if err := cfg.Validate(); err != nil {
-			t.Fatalf("valid[%d] Validate() = %v", i, err)
-		}
-	}
-}
-
-func TestModeWSBuildsTransport(t *testing.T) {
-	customIntents := ws.IntentGroupAndC2CEvent | ws.IntentInteraction
-	opts := &ws.Options{Intents: customIntents}
-	c, err := New(Config{
-		AppID: "app", AppSecret: "secret",
-		Mode:      ModeWS,
-		WSOptions: opts,
-	})
+func TestNewWSBuildsTransport(t *testing.T) {
+	customIntents := IntentGroupAndC2CEvent | IntentInteraction
+	c, err := NewWS(Config{AppID: "app", AppSecret: "secret"}, WSConfig{Intents: customIntents})
 	if err != nil {
-		t.Fatalf("New() error = %v", err)
+		t.Fatalf("NewWS() error = %v", err)
 	}
-	if c.cfg.Transport == nil || c.cfg.Transport.Name() != "websocket" {
-		t.Fatalf("Mode=ws 未装配 transport: %+v", c.cfg.Transport)
+	if c.tr == nil || c.tr.Name() != "websocket" {
+		t.Fatalf("NewWS 未装配 transport: %+v", c.tr)
 	}
 	if c.WebhookHTTPHandler() != nil {
-		t.Fatal("ws 模式不应有 webhook handler")
-	}
-	// 值拷贝：门面回填（Token/SessionStore/Logger/AppID）不能写回调用方的结构体。
-	if opts.Token != nil {
-		t.Fatal("WSOptions 被门面回填，破坏了值拷贝约定")
-	}
-	if opts.SessionStore != nil {
-		t.Fatal("WSOptions.SessionStore 被门面写回")
-	}
-	if opts.AppID != "" {
-		t.Fatal("WSOptions.AppID 被门面写回")
+		t.Fatal("WS 模式不应有 webhook handler")
 	}
 }
 
-func TestWebhookHTTPHandlerNilWithoutMode(t *testing.T) {
+func TestNewWSRejectsCustomTransport(t *testing.T) {
+	_, err := NewWS(Config{AppID: "app", AppSecret: "secret", Transport: &fakeTransport{}}, WSConfig{})
+	if err == nil {
+		t.Fatal("NewWS(带 Config.Transport) error = nil, want error")
+	}
+}
+
+func TestNewWebhookRejectsCustomTransport(t *testing.T) {
+	_, err := NewWebhook(Config{AppID: "app", AppSecret: "secret", Transport: &fakeTransport{}}, WebhookConfig{})
+	if err == nil {
+		t.Fatal("NewWebhook(带 Config.Transport) error = nil, want error")
+	}
+}
+
+func TestWebhookHTTPHandlerNilWithoutWebhook(t *testing.T) {
 	c, err := New(Config{AppID: "app", AppSecret: "secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.WebhookHTTPHandler() != nil {
-		t.Fatal("未配置 Mode 时 WebhookHTTPHandler 应为 nil")
+		t.Fatal("非 webhook 构造时 WebhookHTTPHandler 应为 nil")
 	}
 }
 
@@ -124,18 +65,18 @@ func signedWebhookRequest(t *testing.T, secret string, body []byte) *http.Reques
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	sig := ed25519.Sign(key, append([]byte(ts), body...))
 	req := httptest.NewRequest(http.MethodPost, "/callback", bytes.NewReader(body))
-	req.Header.Set(webhook.SignatureHeader, hex.EncodeToString(sig))
-	req.Header.Set(webhook.TimestampHeader, ts)
+	req.Header.Set(SignatureHeader, hex.EncodeToString(sig))
+	req.Header.Set(TimestampHeader, ts)
 	// 门面配置了 AppID 后，缺失该头一律 401（防"省略头"绕过校验）。
-	req.Header.Set(webhook.AppIDHeader, "app")
+	req.Header.Set(AppIDHeader, "app")
 	return req
 }
 
-func TestModeWebhookDeliversEvents(t *testing.T) {
+func TestNewWebhookDeliversEvents(t *testing.T) {
 	secret := "test-secret"
-	c, err := New(Config{AppID: "app", AppSecret: secret, Mode: ModeWebhook})
+	c, err := NewWebhook(Config{AppID: "app", AppSecret: secret}, WebhookConfig{})
 	if err != nil {
-		t.Fatalf("New() error = %v", err)
+		t.Fatalf("NewWebhook() error = %v", err)
 	}
 	h := c.WebhookHTTPHandler()
 	if h == nil {
@@ -176,15 +117,79 @@ func TestModeWebhookDeliversEvents(t *testing.T) {
 	}
 }
 
+// TestWebhookConfigDeduperReceivesMeta 验证 WebhookConfig.Deduper 收到门面定义的 meta 且重复事件被丢弃。
+func TestWebhookConfigDeduperReceivesMeta(t *testing.T) {
+	secret := "test-secret"
+	metas := make(chan WebhookEventMeta, 4)
+	c, err := NewWebhook(Config{AppID: "app", AppSecret: secret}, WebhookConfig{
+		Deduper: func(ctx context.Context, meta WebhookEventMeta) (bool, error) {
+			metas <- meta
+			return meta.ID != "EV-DUP", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewWebhook() error = %v", err)
+	}
+	h := c.WebhookHTTPHandler()
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() { runDone <- c.Run(ctx) }()
+
+	body := []byte(`{"id":"EV-OK","op":0,"t":"FRIEND_ADD","d":{"openid":"u1"}}`)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, signedWebhookRequest(t, secret, body))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("webhook status = %d", rec.Code)
+	}
+	select {
+	case meta := <-metas:
+		if meta.ID != "EV-OK" || meta.Type != "FRIEND_ADD" || len(meta.Raw) == 0 {
+			t.Fatalf("deduper meta = %+v", meta)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Deduper 未被调用")
+	}
+	select {
+	case ev := <-c.Events():
+		if ev.ID != "EV-OK" {
+			t.Fatalf("event = %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("非重复事件未投递")
+	}
+
+	// 重复事件：只 ACK，不回调。
+	dup := []byte(`{"id":"EV-DUP","op":0,"t":"FRIEND_ADD","d":{"openid":"u1"}}`)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, signedWebhookRequest(t, secret, dup))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dup webhook status = %d", rec.Code)
+	}
+	select {
+	case meta := <-metas:
+		if meta.ID != "EV-DUP" {
+			t.Fatalf("deduper meta = %+v", meta)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Deduper 未收到重复事件")
+	}
+	select {
+	case ev := <-c.Events():
+		t.Fatalf("重复事件不应投递: %+v", ev)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	cancel()
+	<-runDone
+	_ = c.Close()
+}
+
 // TestWebhookShutdownUnderBackpressure 满载反压下取消 Run 必须在有限时间内返回。
 func TestWebhookShutdownUnderBackpressure(t *testing.T) {
 	secret := "test-secret"
-	c, err := New(Config{
-		AppID: "app", AppSecret: secret, Mode: ModeWebhook,
-		WebhookOptions: &webhook.Options{QueueSize: 512, Workers: 8},
-	})
+	c, err := NewWebhook(Config{AppID: "app", AppSecret: secret}, WebhookConfig{QueueSize: 512, Workers: 8})
 	if err != nil {
-		t.Fatalf("New() error = %v", err)
+		t.Fatalf("NewWebhook() error = %v", err)
 	}
 	h := c.WebhookHTTPHandler()
 

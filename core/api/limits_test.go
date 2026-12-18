@@ -60,7 +60,7 @@ func TestQuotaDailyOnlyCountsSuccessfulSends(t *testing.T) {
 	// 连续失败 3 次：若失败也计数，第 2 次就会被本地日上限拦住不发请求。
 	for i := 0; i < 3; i++ {
 		_, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-			send.Markdown("hi").Seq(i+1))
+			send.NewMarkdown("hi").Seq(i+1))
 		if err == nil {
 			t.Fatalf("第 %d 次 Send 应返回平台错误", i+1)
 		}

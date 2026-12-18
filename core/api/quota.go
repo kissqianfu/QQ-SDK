@@ -165,7 +165,8 @@ func dayOf(now time.Time, loc *time.Location) string {
 
 // acquire 为一条主动消息申请配额；被动回复不应调用。
 //
-// 先只查不消耗地看日上限，再扣两层桶令牌，全部通过后才计日数。
+// 日上限的检查与预占在同一把锁内原子完成，避免并发请求同时越过上限；
+// 后续任一层失败都回退预占（见 releaseDaily），成功则保留。
 func (q *quota) acquire(scene event.Scene, targetID string) error {
 	if q == nil {
 		return nil
@@ -177,10 +178,13 @@ func (q *quota) acquire(scene event.Scene, targetID string) error {
 	q.rollDay(now)
 	key := quotaKey(scene, targetID)
 
-	// ① 日上限：只查不消耗，超了立刻拒。
-	if q.cfg.DailyPerTarget > 0 && q.daily[key] >= q.cfg.DailyPerTarget {
-		q.stats.Daily++
-		return &apierr.ThrottleError{Layer: "daily"}
+	// ① 日上限：检查与预占原子进行，超了立刻拒。
+	if q.cfg.DailyPerTarget > 0 {
+		if q.daily[key] >= q.cfg.DailyPerTarget {
+			q.stats.Daily++
+			return &apierr.ThrottleError{Layer: "daily"}
+		}
+		q.noteDaily(key) // 预占；②/③ 失败或发送失败时回退
 	}
 
 	// ② 全局桶：群聊与单聊各一条，互不影响。
@@ -196,11 +200,12 @@ func (q *quota) acquire(scene event.Scene, targetID string) error {
 			} else {
 				q.stats.Single++
 			}
+			q.releaseDaily(key, now)
 			return &apierr.ThrottleError{Layer: layer, RetryAfter: wait}
 		}
 	}
 
-	// ③ 单关系桶：失败要把 ② 的令牌退回。
+	// ③ 单关系桶：失败要把 ② 的令牌与日预占退回。
 	if rb := q.relationBucket(key, now); rb != nil {
 		ok, wait := rb.take(now)
 		if !ok {
@@ -208,26 +213,15 @@ func (q *quota) acquire(scene event.Scene, targetID string) error {
 				gb.refund(now)
 			}
 			q.stats.Relation++
+			q.releaseDaily(key, now)
 			return &apierr.ThrottleError{Layer: "relation", RetryAfter: wait}
 		}
 	}
 
-	// 日计数只有发送成功后才计（见 noteSent）。
 	return nil
 }
 
-// noteSent 记一条成功发出的主动消息（日上限只统计成功发出的）。
-func (q *quota) noteSent(scene event.Scene, targetID string) {
-	if q == nil || q.cfg.DailyPerTarget <= 0 {
-		return
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.rollDay(q.cfg.Now())
-	q.noteDaily(quotaKey(scene, targetID))
-}
-
-// refund 退回一次未送达主动消息所占用的令牌（日计数本来就没占，无需处理）。
+// refund 退回一次未送达主动消息所占用的令牌（含 acquire 预占的日计数）。
 // 调用时机：Token 失败、网络错误、5xx、429、4xx 都退；HTTP 2xx 之后不退。
 func (q *quota) refund(scene event.Scene, targetID string) {
 	if q == nil {
@@ -237,6 +231,7 @@ func (q *quota) refund(scene event.Scene, targetID string) {
 	defer q.mu.Unlock()
 
 	now := q.cfg.Now()
+	q.releaseDaily(quotaKey(scene, targetID), now)
 	if scene == event.SceneGroup {
 		if q.group != nil {
 			q.group.refund(now)
@@ -277,7 +272,29 @@ func (q *quota) relationBucket(id string, now time.Time) *bucket {
 	return b
 }
 
-// noteDaily 记一次当日成功发送（调用前已确认过日上限）。
+// refundDailyOnly 只退回 acquire 预占的日计数，不动令牌（用于 2xx 已受理但响应缺 id 的场景：
+// 令牌按既有口径不退，但缺 id 属异常，不该占日额度）。
+func (q *quota) refundDailyOnly(scene event.Scene, targetID string) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.releaseDaily(quotaKey(scene, targetID), q.cfg.Now())
+}
+
+// releaseDaily 退回一次 acquire 预占的日计数。跨日时不退：rollDay 已清零旧计数，
+// 此时若再减会把新一天的计数减成负数。
+func (q *quota) releaseDaily(id string, now time.Time) {
+	if q.cfg.DailyPerTarget <= 0 || dayOf(now, q.cfg.Location) != q.dailyDay {
+		return
+	}
+	if q.daily[id] > 0 {
+		q.daily[id]--
+	}
+}
+
+// noteDaily 记一次当日发送（调用前已确认过日上限）。
 func (q *quota) noteDaily(id string) {
 	if _, ok := q.daily[id]; !ok {
 		if len(q.daily) >= q.keyCap {

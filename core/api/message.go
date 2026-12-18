@@ -70,12 +70,11 @@ func (c *Client) Send(ctx context.Context, target Target, msg *send.Message) (*R
 		return nil, err
 	}
 	if res.ID == "" {
-		// 没有 message_id 时显式失败，日计数不增加。
+		// 缺 message_id 属异常：令牌按 2xx 口径不退，但日额度不该被占用。
+		if active {
+			c.quota.refundDailyOnly(target.Scene, target.ID)
+		}
 		return nil, fmt.Errorf("api: send 响应缺少 message_id")
-	}
-	// 日上限只统计真正发出去的主动消息（失败不占额度）。
-	if active {
-		c.quota.noteSent(target.Scene, target.ID)
 	}
 	return res, nil
 }

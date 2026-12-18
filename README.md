@@ -8,7 +8,7 @@ QQ 官方机器人接入层 SDK（Go）：零业务依赖、可整体拆卸替�
 
 | 能力 | 明细 |
 |---|---|
-| 通道 | WebSocket（心跳判活 / 自动重连 / 关闭码三分类）、Webhook（`WebhookHTTPHandler` 交给业务路由）、自备 `Transport` |
+| 通道 | `NewWS`（心跳判活 / 自动重连 / 关闭码三分类）、`NewWebhook`（`WebhookHTTPHandler` 交给业务路由）、`New` + `Config.Transport`（自备通道） |
 | 鉴权 | `access_token` 自动获取与刷新（提前 90s、串行、401 重取一次） |
 | 重试 | 幂等请求 5xx/429 遵守 `Retry-After`，否则线性退避（`base×(n-1)` + 0~20% 抖动）；非幂等 POST（发消息）默认不自动重发，避免重复投递（可配 `RetryNonIdempotent`） |
 | 配额 | 三层本地拦截：群 60 QPM / 单聊 10 QPS / 单关系 20 QPM，另加每目标每日 1000 条 |
@@ -18,7 +18,7 @@ QQ 官方机器人接入层 SDK（Go）：零业务依赖、可整体拆卸替�
 
 | 能力 | 入口 |
 |---|---|
-| 文本 / Markdown / 模板 / 图文卡片 / 富媒体 | `send.Text` `Markdown` `NewMarkdownTemplate` `NewCard` `Media` |
+| 文本 / Markdown / 模板 / 图文卡片 / 富媒体 | `NewText` `NewMarkdown` `NewMarkdownTemplate` `NewCard` `NewMedia`（源包 `send.New*`，`qqbot` 门面同签名重导出） |
 | 键盘按钮（含 Modal）、@全体、引用回复 | `.Keyboard` `.Reference` `.ReplyTo` `.ReplyToEvent` |
 | 序号去重、唤醒、图片校验 | `.Seq` `.IsWakeup` `.ForceVerifyImageResource` |
 | 发送 / 撤回 / 流式（仅单聊）/ 按钮回应 / 输入中状态 | `Send` `SendReply` `Recall` `StartStream` `Interact` `InputNotify` |
@@ -27,21 +27,24 @@ QQ 官方机器人接入层 SDK（Go）：零业务依赖、可整体拆卸替�
 
 | 能力 | 明细 |
 |---|---|
-| 群信息与禁言 | `GroupInfo`（含 `union_group_openid` / `owner_openid`）`GroupAnnounces`（含自动翻页）`GroupBotState`（含 `admin_permissions`）`GroupRestrictSetting` `SetGroupMemberMute`（≤20 人/次，≤30 天） |
+| 群信息与禁言 | `GetGroupInfo`（含 `union_group_openid` / `owner_openid`）`ListGroupAnnounces`（含 `ListGroupAnnouncesAll` 自动翻页）`GetGroupBotState`（含 `admin_permissions`）`GetGroupRestrictSetting` `SetGroupMemberMute`（≤20 人/次，≤30 天） |
 | 成员与黑名单 | 列表（含 `All`）、详情、批量移除（≤20，可同时拉黑）、黑名单增删 |
-| 入群审批 | 申请列表（≤50）、`ApprovalJoinRequest`（approve / decline + 拉黑） |
+| 入群审批 | 申请列表（`ListJoinRequests`，≤50）、`ReviewJoinRequest`（approve / decline + 拉黑） |
 | 自动审批策略 | 策略增删改查、全量扫描、白名单（≤1 万/次，`All` 自动分批） |
-| 富媒体与素材 | 直传 / 分片（`upload_prepare` → `FinishPart` → `MergeUpload`）、`media-images` prepare / complete / delete |
+| 富媒体与素材 | 直传 / 分片（`PrepareUpload` → `FinishPart` → `MergeUpload`）、`PrepareMaterial` / `PutMaterial` / `CompleteMaterial`、`media-images` 增删查 |
 
-**面板、菜单与机器人**：`ListPanels`（含 `All`）/ `PanelDetail` / `Create` / `Update` / `Delete` / `UpdatePanelTargets`；`GetMenu` / `PutMenu`（全量覆盖）/ `DeleteMenu`；`Me` / `GenerateURLLink`。
+**面板、菜单与机器人**：`ListPanels`（含 `ListPanelsAll`）/ `GetPanel` / `CreatePanel` / `UpdatePanel` / `DeletePanel` / `UpdatePanelTargets`；`GetMenu` / `PutMenu`（全量覆盖）/ `DeleteMenu`；`Me` / `GenerateURLLink`。
 
-**用户**：`UserInfo`（用户名 / 头像 / 是否接收主动推送 / 跨应用 openid，10 QPS；非好友返回 40184001）。
+**用户**：`GetUserInfo`（用户名 / 头像 / 是否接收主动推送 / 跨应用 openid，10 QPS；非好友返回 40184001）。
 
 **事件（20 种）**：`C2C_MESSAGE_CREATE` `C2C_MSG_RECEIVE` `C2C_MSG_REJECT` `GROUP_AT_MESSAGE_CREATE` `GROUP_MESSAGE_CREATE` `GROUP_MSG_RECEIVE` `GROUP_MSG_REJECT` `GROUP_ADD_ROBOT` `GROUP_DEL_ROBOT` `GROUP_MEMBER_ADD` `GROUP_MEMBER_REMOVE` `GROUP_JOIN_REQUEST`（含 `auto_approved.strategy_id`）`FRIEND_ADD` `FRIEND_DEL` `SUBSCRIBE_MESSAGE_STATUS` `INTERACTION_CREATE` `GROUP_BOT_PROACTIVE_MSG_CHANGE` `GROUP_BOT_RECV_SCOPE_CHANGE` `GROUP_MEMBER_ROLE_CHANGE` `GROUP_BOT_PERMISSION_CHANGE`。消息事件 `Sender` 携带头像与群内昵称，群事件带 `UnionGroupOpenID`；4 类群机器人状态/权限变更事件统一解析到 `Event.GroupBotChange`。
 
 ## 设计取舍
 
 - **零业务依赖**：除标准库外仅 WS 阶段引入 `gorilla/websocket`；配置、日志、凭证存储全由使用方注入。
+- **类型安全入口**：三种构造器对应三种接入形态（`New` 纯 REST / 自定义 Transport、`NewWS`、`NewWebhook`）；`WSConfig` / `WebhookConfig` 只含用户可配项，`Config` 不再承载 Mode 与互斥选项；互斥组合（如 `NewWS` 同时带 `Config.Transport`）由构造器返回错误。
+- **单包门面**：常用类型、枚举与构造函数在 `qqbot` 包重导出（源定义在 `core/*`，仍可直接 import）；内置 WS / Webhook 实现在 `internal/`，用 `WSConfig` / `WebhookConfig` 定制；自定义通道实现 `qqbot.Transport`。
+- **命名约定**：查询 `GetXxx`（单资源）/ `ListXxx`（分页）+ `ListXxxAll`（自动翻页）；写 `CreateXxx` / `UpdateXxx` / `DeleteXxx` / `SetXxx`；消息构造统一 `NewXxx`。
 - **配额在本地拦**：超限直接返 `apierr.ErrThrottledLocal`，不消耗平台侧的惩罚额度。
 - **失败语义可判**：重复消息、锚点过期、限流、鉴权失效各有判定方法，不用比对字符串。
 - **锚点显式传**：被动回复的 `msg_id` / `event_id` 二选一不猜；`SendReply` 在锚点被拒时自动降级。新增的 4 类群机器人状态/权限变更事件无可回复锚点。
@@ -53,15 +56,17 @@ QQ 官方机器人接入层 SDK（Go）：零业务依赖、可整体拆卸替�
 依赖只允许向下，无横向回环；叶子包不引用同模块其它包。
 
 ```
-qqbot/              门面：Config / Run / Events / Close
-core/api/           REST 调用（含配额、限次、401 换票）
-core/event/         事件解析与类型
-core/send/          出站消息构造与校验（零依赖叶子）
-core/transport/     通道契约 + ws/ 与 webhook/ 两实现
-core/apierr/        平台错误码与判定（叶子）
-core/token/         access_token 存储接口与内存实现（叶子）
-core/qqtypes/       QQ 域公共类型：Scene / openid 归一 / 先进先出淘汰（叶子）
-core/version/       版本号与 UA（叶子）
+qqbot/                        门面：New / NewWS / NewWebhook / Run / Events / Close + 类型与常量重导出
+core/api/                     REST 调用（含配额、限次、401 换票）与请求/响应 DTO
+core/event/                   事件解析与事件模型（Event / Scene / 锚点）
+core/send/                    出站消息构造与校验（零依赖叶子）
+core/transport/               通道契约：Transport / Shard / Session / SessionStore / 通道错误值
+internal/transport/ws/        内置 WebSocket 实现（心跳/重连/Resume；模块外不可 import）
+internal/transport/webhook/   内置 Webhook 实现（验签/ACK/队列/去重；模块外不可 import）
+core/apierr/                  平台错误码与判定（叶子）
+core/token/                   access_token 存储接口与内存实现（叶子）
+core/qqtypes/                 平台公共类型：intents / 权限项 / 公共解析（叶子）
+core/version/                 版本号与 UA（叶子）
 ```
 
 ## 安装
@@ -81,32 +86,52 @@ go get github.com/kissqianfu/QQ-SDK
 ## 最简用法
 
 ```go
-c, _ := qqbot.New(qqbot.Config{
+// 内置 WebSocket 通道（心跳/重连/Resume 由 SDK 管理）；仅需标准库 + qqbot 一个包
+c, _ := qqbot.NewWS(qqbot.Config{
     AppID: appID, AppSecret: appSecret,
-    Mode: qqbot.ModeWS, // 或 qqbot.ModeWebhook
-})
+}, qqbot.WSConfig{}) // WSConfig 可留空：默认订阅群成员/群单聊消息/互动事件
 
 go func() {
     for ev := range c.Events() {
-        if ev.Type == event.GroupAtMessageCreate {
-            _, _ = c.Sender().Send(ctx, api.Target{Scene: ev.Scene, ID: ev.TargetID},
-                send.Text("hi").ReplyTo(ev.MsgID, 1))
+        if ev.Type == qqbot.GroupAtMessageCreate {
+            _, _ = c.Sender().Send(ctx, qqbot.Target{Scene: ev.Scene, ID: ev.TargetID},
+                qqbot.NewText("hi").ReplyTo(ev.MsgID, 1))
         }
-        if ev.Type == event.InteractionCreate {
+        if ev.Type == qqbot.InteractionCreate {
             // 按钮必须回应；回消息用 SendReply（锚点被拒自动降级）
-            _ = c.Sender().Interact(ctx, ev.InteractionID, api.InteractOK)
+            _ = c.Sender().Interact(ctx, ev.InteractionID, qqbot.InteractOK)
         }
     }
 }()
 go c.Run(ctx) // 阻塞到 ctx 取消 / Close
 
-// 仅 webhook 模式：把回调处理器挂到业务路由（SDK 不替业务起 server）
-if h := c.WebhookHTTPHandler(); h != nil {
-    mux.Handle("/callback", h)
-}
+// 或内置 Webhook 通道：把回调处理器挂到业务路由（SDK 不替业务起 server）
+wh, _ := qqbot.NewWebhook(qqbot.Config{AppID: appID, AppSecret: appSecret}, qqbot.WebhookConfig{})
+mux.Handle("/callback", wh.WebhookHTTPHandler())
 ```
 
-`c.Sender()` 返回 `*api.Client`，上面表里的 REST 能力都在它上面。
+`c.Sender()` 返回 `*qqbot.APIClient`（即 `*api.Client` 的别名），上面表里的 REST 能力都在它上面。
+纯 REST 或自定义通道用 `qqbot.New(qqbot.Config{...})`（自定义通道放 `Config.Transport`，实现 `qqbot.Transport`）。
+
+## 破坏性变更（公共面重构）
+
+0.x 阶段按约定升次版本（本次对应 v0.18.0）。仅影响直接使用旧名/旧路径的代码；协议语义与底层行为不变。
+
+| 旧 | 新 |
+|---|---|
+| `qqbot.Config{Mode: qqbot.ModeWS}` | `qqbot.NewWS(cfg, qqbot.WSConfig{})` |
+| `qqbot.Config{Mode: qqbot.ModeWebhook}` | `qqbot.NewWebhook(cfg, qqbot.WebhookConfig{})` |
+| `Config.WSOptions` / `Config.WebhookOptions` | `WSConfig` / `WebhookConfig`（不再出现 `Token` / `AppID` / `OnEvent` 等门面回填字段）；原 `WSOptions.HTTP` 独立覆盖取消，统一用 `Config.HTTP`；`WSOptions.Dialer` → `WSConfig.Dialer` |
+| `WebhookHTTPHandler() *webhook.Handler` | `WebhookHTTPHandler() qqbot.WebhookHandler`（`http.Handler` + `Acknowledged` / `Dropped` / `DroppedByType` / `PublicKey` / `Close`） |
+| `core/transport/ws`、`core/transport/webhook` 包 | `internal/transport/ws`、`internal/transport/webhook`（模块外不可 import；改用 `NewWS` / `NewWebhook` 或自定义 `Transport`）；原直连 `ws.New` / `(*ws.Transport).GatewayBot` 无门面替代（`WSConfig.GatewayBot` 仍会拉取并记录分片建议与 session 限额） |
+| `ws.SessionStore` / `ws.Session` / `ws.ErrTerminalClose` / `ws.DefaultGatewayEndpoint` | `qqbot.SessionStore` / `qqbot.Session` / `qqbot.ErrTerminalClose` / `qqbot.DefaultGatewayEndpoint`（定义在 `core/transport`） |
+| `ws.DefaultIntents` / `ws.IntentGroupMemberEvent` / `ws.IntentGroupAndC2CEvent` / `ws.IntentInteraction` | `qqbot.*`（定义在 `core/qqtypes`）；已弃用的 `ws.IntentGuilds` / `ws.IntentGuildMembers` 删除 |
+| `webhook.SignatureHeader` / `webhook.TimestampHeader` / `webhook.AppIDHeader` / `webhook.EventMeta` | `qqbot.SignatureHeader` / `qqbot.TimestampHeader` / `qqbot.AppIDHeader` / `qqbot.WebhookEventMeta` |
+| `send.Text` / `Markdown` / `Media` | `send.NewText` / `NewMarkdown` / `NewMedia`（`qqbot` 门面同名重导出）；`send.NewMemorySeq` → `qqbot.NewMemorySeq` |
+| `PermissionTypeAll` / `PermissionTypeGroupAdmin`（语义错误的历史别名） | `PermissionTypeSpecifyUser`（0）/ `PermissionTypeAdmin`（1）/ `PermissionTypeEveryone`（2）/ `PermissionTypeRole`（3） |
+| `api.GroupInfo` / `GroupBotState` / `GroupAnnounces(All)` / `GroupRestrictSetting` / `GroupMemberInfo` / `JoinRequestList` / `ApprovalJoinRequest` / `PanelDetail` / `UserInfo` / `MaterialPrepare` / `MaterialPut` / `MaterialComplete` / `UploadPrepare` | 方法改名：`GetGroupInfo` / `GetGroupBotState` / `ListGroupAnnounces(All)` / `GetGroupRestrictSetting` / `GetGroupMemberInfo` / `ListJoinRequests` / `ReviewJoinRequest` / `GetPanel` / `GetUserInfo` / `PrepareMaterial` / `PutMaterial` / `CompleteMaterial` / `PrepareUpload` |
+| `api.JoinRequest` / `api.VerifyInfo` / `api.VerifyQA`（与事件包重名） | `api.JoinRequestRecord` / `api.JoinVerifyInfo` / `api.JoinVerifyQA`；`qqbot.JoinRequest` / `qqbot.VerifyInfo` / `qqbot.VerifyQA` 为事件侧类型 |
+| `api.JoinApplySelf` / `api.JoinApplyInvited` | `event.JoinApplySelf` / `event.JoinApplyInvited`（`qqbot` 门面同名重导出） |
 
 ## 开发
 

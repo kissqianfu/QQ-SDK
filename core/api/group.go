@@ -104,8 +104,8 @@ type MemberMuteState struct {
 	UnionOpenID  string `json:"union_openid"`
 }
 
-// GroupInfo 获取指定群的基本信息（仅白名单机器人可用，未开通返回 11253）。
-func (c *Client) GroupInfo(ctx context.Context, groupOpenID string) (*GroupInfo, error) {
+// GetGroupInfo 获取指定群的基本信息（仅白名单机器人可用，未开通返回 11253）。
+func (c *Client) GetGroupInfo(ctx context.Context, groupOpenID string) (*GroupInfo, error) {
 	if groupOpenID == "" {
 		return nil, fmt.Errorf("api: group_openid 不能为空")
 	}
@@ -116,8 +116,8 @@ func (c *Client) GroupInfo(ctx context.Context, groupOpenID string) (*GroupInfo,
 	return &out, nil
 }
 
-// GroupBotState 获取机器人在指定群内的状态。
-func (c *Client) GroupBotState(ctx context.Context, groupOpenID string) (*GroupBotState, error) {
+// GetGroupBotState 获取机器人在指定群内的状态。
+func (c *Client) GetGroupBotState(ctx context.Context, groupOpenID string) (*GroupBotState, error) {
 	if groupOpenID == "" {
 		return nil, fmt.Errorf("api: group_openid 不能为空")
 	}
@@ -128,9 +128,9 @@ func (c *Client) GroupBotState(ctx context.Context, groupOpenID string) (*GroupB
 	return &out, nil
 }
 
-// GroupAnnounces 分页查询群公告列表（GET /v2/groups/{group_openid}/announces，30 QPS，白名单机器人可用）。
+// ListGroupAnnounces 分页查询群公告列表（GET /v2/groups/{group_openid}/announces，30 QPS，白名单机器人可用）。
 // cursor 首次传空，后续传上次响应的 NextCursor；limit 默认 10，最大 50。
-func (c *Client) GroupAnnounces(ctx context.Context, groupOpenID, cursor string, limit int) (*GroupAnnounceList, error) {
+func (c *Client) ListGroupAnnounces(ctx context.Context, groupOpenID, cursor string, limit int) (*GroupAnnounceList, error) {
 	if groupOpenID == "" {
 		return nil, fmt.Errorf("api: group_openid 不能为空")
 	}
@@ -142,10 +142,10 @@ func (c *Client) GroupAnnounces(ctx context.Context, groupOpenID, cursor string,
 	return &out, nil
 }
 
-// GroupAnnouncesAll 自动翻页拉取全部公告与入群须知（护栏见 paging.go）。
-func (c *Client) GroupAnnouncesAll(ctx context.Context, groupOpenID string) ([]GroupAnnouncement, error) {
+// ListGroupAnnouncesAll 自动翻页拉取全部公告与入群须知（护栏见 paging.go）。
+func (c *Client) ListGroupAnnouncesAll(ctx context.Context, groupOpenID string) ([]GroupAnnouncement, error) {
 	return paginate(func(cursor string) ([]GroupAnnouncement, string, error) {
-		res, err := c.GroupAnnounces(ctx, groupOpenID, cursor, 0)
+		res, err := c.ListGroupAnnounces(ctx, groupOpenID, cursor, 0)
 		if err != nil {
 			return nil, "", err
 		}
@@ -153,8 +153,8 @@ func (c *Client) GroupAnnouncesAll(ctx context.Context, groupOpenID string) ([]G
 	})
 }
 
-// GroupRestrictSetting 查询群禁言状态（机器人需拥有群管理员身份）。
-func (c *Client) GroupRestrictSetting(ctx context.Context, groupOpenID string) (*GroupRestrictSetting, error) {
+// GetGroupRestrictSetting 查询群禁言状态（机器人需拥有群管理员身份）。
+func (c *Client) GetGroupRestrictSetting(ctx context.Context, groupOpenID string) (*GroupRestrictSetting, error) {
 	if groupOpenID == "" {
 		return nil, fmt.Errorf("api: group_openid 不能为空")
 	}

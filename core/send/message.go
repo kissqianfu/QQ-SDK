@@ -120,15 +120,16 @@ const (
 	ActionTypeCommand = 2
 )
 
-// 按钮可点击范围 permission_type（协议取值；语义见官方文档）。
+// 按钮可点击范围 permission.type（官方协议取值，wire 值固定不可改）。
+// 官方语义：0=指定用户、1=仅管理员、2=所有人、3=指定身份组；无"仅群主"取值。
 const (
-	// PermissionTypeAll 是全部成员可点击（默认）。
-	PermissionTypeAll = 0
+	// PermissionTypeSpecifyUser 是仅指定用户可点击（需配合 SpecifyUserIDs）。
+	PermissionTypeSpecifyUser = 0
 	// PermissionTypeAdmin 是仅管理员可点击。
 	PermissionTypeAdmin = 1
-	// PermissionTypeGroupAdmin 是仅群主可点击。
-	PermissionTypeGroupAdmin = 2
-	// PermissionTypeRole 是仅指定身份组可点击。
+	// PermissionTypeEveryone 是所有人可点击（默认）。
+	PermissionTypeEveryone = 2
+	// PermissionTypeRole 是仅指定身份组可点击（仅频道）。
 	PermissionTypeRole = 3
 )
 
@@ -163,15 +164,15 @@ type MarkdownTemplate struct {
 	Params []MarkdownParam
 }
 
-// Text 构造纯文本消息。
-func Text(s string) *Message { return &Message{kind: KindText, text: s} }
+// NewText 构造纯文本消息。
+func NewText(s string) *Message { return &Message{kind: KindText, text: s} }
 
-// Markdown 构造原生 Markdown 消息。
-func Markdown(content string) *Message { return &Message{kind: KindMarkdown, text: content} }
+// NewMarkdown 构造原生 Markdown 消息。
+func NewMarkdown(content string) *Message { return &Message{kind: KindMarkdown, text: content} }
 
 // NewMarkdownTemplate 构造模板 Markdown 消息。
 //
-// Deprecated: 官方已废弃模板 Markdown，新代码请用 send.Markdown(content)。
+// Deprecated: 官方已废弃模板 Markdown，新代码请用 send.NewMarkdown(content)。
 func NewMarkdownTemplate(templateID string, params ...MarkdownParam) *Message {
 	return &Message{kind: KindMarkdown, mdTpl: &MarkdownTemplate{ID: templateID, Params: params}}
 }
@@ -179,8 +180,8 @@ func NewMarkdownTemplate(templateID string, params ...MarkdownParam) *Message {
 // NewCard 构造图文卡片消息。
 func NewCard(c Card) *Message { return &Message{kind: KindCard, card: c} }
 
-// Media 构造富媒体消息（fileInfo 由上传接口返回）。
-func Media(fileInfo string) *Message { return &Message{kind: KindMedia, media: fileInfo} }
+// NewMedia 构造富媒体消息（fileInfo 由上传接口返回）。
+func NewMedia(fileInfo string) *Message { return &Message{kind: KindMedia, media: fileInfo} }
 
 // Keyboard 挂自定义内嵌键盘（与 KeyboardTemplate 互斥），内部深拷贝。
 func (m *Message) Keyboard(k Keyboard) *Message {
@@ -460,7 +461,7 @@ func validateKeyboard(k Keyboard) error {
 				return fmt.Errorf("send: 键盘第 %d 行第 %d 个按钮 action.type=%d 时 data 必填", i+1, j+1, btn.ActionType)
 			}
 			switch btn.PermissionType {
-			case PermissionTypeAll, PermissionTypeAdmin, PermissionTypeGroupAdmin, PermissionTypeRole:
+			case PermissionTypeSpecifyUser, PermissionTypeAdmin, PermissionTypeEveryone, PermissionTypeRole:
 			default:
 				return fmt.Errorf("send: 键盘第 %d 行第 %d 个按钮 permission_type 非法 %d（合法 0/1/2/3）", i+1, j+1, btn.PermissionType)
 			}

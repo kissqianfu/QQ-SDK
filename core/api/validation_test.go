@@ -69,17 +69,17 @@ func TestMediaValidation(t *testing.T) {
 		MD5: "0123456789abcdef0123456789abcdef", SHA1: "0123456789abcdef0123456789abcdef01234567", MD5TenM: "0123456789abcdef0123456789abcdef"}
 	bad := base
 	bad.MD5 = ""
-	if _, err := c.UploadPrepare(context.Background(), event.SceneGroup, "g1", bad); err == nil {
+	if _, err := c.PrepareUpload(context.Background(), event.SceneGroup, "g1", bad); err == nil {
 		t.Fatal("缺 md5 应该本地拒绝")
 	}
 	bad = base
 	bad.SHA1 = "zz"
-	if _, err := c.UploadPrepare(context.Background(), event.SceneGroup, "g1", bad); err == nil {
+	if _, err := c.PrepareUpload(context.Background(), event.SceneGroup, "g1", bad); err == nil {
 		t.Fatal("非法 sha1 应该本地拒绝")
 	}
 	bad = base
 	bad.FileType = 5
-	if _, err := c.UploadPrepare(context.Background(), event.SceneGroup, "g1", bad); err == nil {
+	if _, err := c.PrepareUpload(context.Background(), event.SceneGroup, "g1", bad); err == nil {
 		t.Fatal("file_type=5 应该本地拒绝")
 	}
 }

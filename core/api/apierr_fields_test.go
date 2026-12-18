@@ -26,7 +26,7 @@ func TestAPIErrorReadsErrCode(t *testing.T) {
 	c := newClient(t, srv, token.NewMemory())
 
 	_, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").ReplyTo("msg-1", 1))
+		send.NewText("hi").ReplyTo("msg-1", 1))
 	if err == nil {
 		t.Fatal("Send() error = nil, want APIError")
 	}
@@ -57,7 +57,7 @@ func TestAPIErrorStillReadsLegacyCode(t *testing.T) {
 	c := newClient(t, srv, token.NewMemory())
 
 	_, err := c.Send(context.Background(), Target{Scene: event.SceneC2C, ID: "u1"},
-		send.Markdown("hi").ReplyTo("msg-1", 1))
+		send.NewMarkdown("hi").ReplyTo("msg-1", 1))
 	var apiErr *apierr.APIError
 	if !errors.As(err, &apiErr) || apiErr.Code != 40034127 || !apiErr.IsAuth() {
 		t.Fatalf("err = %+v, want Code=40034127 IsAuth", err)
@@ -77,7 +77,7 @@ func TestAPIErrorFallbackKeepsBody(t *testing.T) {
 	c := newClient(t, srv, token.NewMemory())
 
 	_, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").ReplyTo("msg-1", 1))
+		send.NewText("hi").ReplyTo("msg-1", 1))
 	var apiErr *apierr.APIError
 	if !errors.As(err, &apiErr) || apiErr.HTTP != http.StatusBadGateway {
 		t.Fatalf("err = %+v", err)

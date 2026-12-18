@@ -37,7 +37,7 @@ func TestMaxContentLenLocalReject(t *testing.T) {
 	}
 	// 6 个 rune > 5：本地拒绝，且一个请求都不发（连 token 都不取）。
 	_, err = c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("一二三四五六").ReplyTo("m1", 1))
+		send.NewText("一二三四五六").ReplyTo("m1", 1))
 	if err == nil || !strings.Contains(err.Error(), "MaxContentLen") {
 		t.Fatalf("超长正文 error = %v，want 本地长度错误", err)
 	}
@@ -46,7 +46,7 @@ func TestMaxContentLenLocalReject(t *testing.T) {
 	}
 	// 恰好 5 个 rune 放行（边界）。
 	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("一二三四五").ReplyTo("m1", 1)); err != nil {
+		send.NewText("一二三四五").ReplyTo("m1", 1)); err != nil {
 		t.Fatalf("边界长度应放行: %v", err)
 	}
 	if got := atomic.LoadInt32(&msgCalls); got != 1 {

@@ -40,6 +40,11 @@ func ValidatePresignedURL(field, raw string) error {
 	if u.Scheme == "http" && !isLoopbackHost(host) {
 		return fmt.Errorf("%s 的 http 仅允许回环地址", field)
 	}
+	// https 只允许公网主机：回环字面量（127.0.0.1/::1/localhost）没有正当用途，
+	// 却是 SSRF 打本机 https 服务的跳板；http 回环保留给本地 mock。
+	if u.Scheme == "https" && isLoopbackHost(host) {
+		return fmt.Errorf("%s 的 https 不允许回环地址", field)
+	}
 	return nil
 }
 

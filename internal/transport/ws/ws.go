@@ -59,19 +59,6 @@ const (
 var (
 	errReconnect      = errors.New("ws: 平台要求重连")
 	errInvalidSession = errors.New("ws: session 失效")
-	// ErrTerminalClose 表示平台以"不可恢复"关闭码断开；Run 直接返回，宿主应告警或退出。
-	ErrTerminalClose = errors.New("ws: 网关关闭码不可恢复，停止重连")
-)
-
-// Intent 位（官方 intents；本 SDK 只涉及群聊/单聊相关位）。
-const (
-	// Deprecated: 本 SDK 不支持频道域 intents，常量仅为兼容保留，勿使用。
-	IntentGuilds uint32 = 1 << 0 // 频道
-	// Deprecated: 本 SDK 不支持频道域 intents，常量仅为兼容保留，勿使用。
-	IntentGuildMembers     uint32 = 1 << 1  // 频道成员
-	IntentGroupMemberEvent uint32 = 1 << 24 // GROUP_MEMBER_ADD / GROUP_MEMBER_REMOVE / GROUP_JOIN_REQUEST
-	IntentGroupAndC2CEvent uint32 = 1 << 25 // C2C_MESSAGE_CREATE / GROUP_AT_MESSAGE_CREATE / GROUP_MESSAGE_CREATE 等
-	IntentInteraction      uint32 = 1 << 26 // INTERACTION_CREATE
 )
 
 // 网关协议 op 码（官方下行/上行帧的操作码；wire 值）。
@@ -84,13 +71,7 @@ const (
 	opInvalidSession = 9  // 下行 session 失效
 	opHello          = 10 // 下行 Hello（携带心跳间隔）
 	opAck            = 11 // 下行心跳 ACK
-	opChallenge      = 13 // 挑战帧（预留，当前 SDK 不主动处理）
 )
-
-// DefaultIntents 是 Options.Intents 为 0 时的默认订阅：群成员事件 + 群/单聊消息 + 互动。
-// 若未授予群成员事件能力，订阅会被 4014 断开（Run 返回 ErrTerminalClose），
-// 此时宿主应显式调小 Intents。
-const DefaultIntents = IntentGroupMemberEvent | IntentGroupAndC2CEvent | IntentInteraction
 
 // wsCloseError 携带网关关闭码（gorilla 的 *websocket.CloseError 提取而来）。
 type wsCloseError struct {
@@ -109,7 +90,7 @@ type closeAction int
 const (
 	closeReconnect       closeAction = iota // 可重连（可 Resume）
 	closeResumeForbidden                    // 可重连，但必须清 session 后重新 Identify
-	closeTerminal                           // 不可恢复，Run 直接返回 ErrTerminalClose
+	closeTerminal                           // 不可恢复，Run 直接返回 transport.ErrTerminalClose
 )
 
 // classifyClose 按官方《WebSocket 错误码》表判定关闭码处置。
@@ -127,18 +108,11 @@ func classifyClose(code int) closeAction {
 	}
 }
 
-// Session 是可持久化的会话状态（用于 Resume）。
-type Session struct {
-	SessionID string
-	Seq       int64
-}
-
-// SessionStore 持久化 ws_session / ws_seq（bot_state 表）；由业务注入。
-type SessionStore interface {
-	Load(ctx context.Context) (Session, bool, error)
-	Save(ctx context.Context, s Session) error
-	Clear(ctx context.Context) error
-}
+// Session / SessionStore 是 transport 契约的本地类型别名，供包内代码与测试少写包前缀。
+type (
+	Session      = transport.Session
+	SessionStore = transport.SessionStore
+)
 
 // SessionStartLimit 是平台对 session 创建的限制（官方 GET /gateway/bot 响应字段）。
 type SessionStartLimit struct {
@@ -200,7 +174,7 @@ func New(opts Options) (*Transport, error) {
 		return nil, fmt.Errorf("ws: Token 不能为空")
 	}
 	if opts.Intents == 0 {
-		opts.Intents = DefaultIntents
+		opts.Intents = qqtypes.DefaultIntents
 	}
 	if opts.Shard.Count == 0 {
 		opts.Shard = transport.Shard{Index: 0, Count: 1}
@@ -259,7 +233,7 @@ func (t *Transport) Run(ctx context.Context, emit func(*event.Event) error) erro
 			case closeTerminal:
 				t.opts.Logger.Error("ws 网关以不可恢复关闭码断开，停止重连",
 					"code", ce.code, "text", ce.text)
-				return fmt.Errorf("%w: code=%d text=%q", ErrTerminalClose, ce.code, ce.text)
+				return fmt.Errorf("%w: code=%d text=%q", transport.ErrTerminalClose, ce.code, ce.text)
 			case closeResumeForbidden:
 				t.opts.Logger.Warn("ws 会话不可 Resume，清理 session 后重新 Identify",
 					"code", ce.code, "text", ce.text)

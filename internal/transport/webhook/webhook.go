@@ -34,10 +34,10 @@ const (
 	defaultMaxBody = 1 << 20
 	// ackBody 是平台要求的 ACK。
 	ackBody = `{"op":12,"d":0}`
-	// maxWorkers 是异步回调 worker 数（资源上限）。
-	maxWorkers = 32
-	// queueSize 是异步派发队列容量（用于吸收突发；满了回 503 让平台重推）。
-	queueSize = 256
+	// defaultWorkers 是异步回调 worker 数的默认值（Options.Workers 可覆盖）。
+	defaultWorkers = 32
+	// defaultQueueSize 是异步派发队列容量的默认值（吸收突发；满了回 503 让平台重推）。
+	defaultQueueSize = 256
 	// defaultOnEventTimeout 是单条事件处理的默认超时。
 	defaultOnEventTimeout = 30 * time.Second
 
@@ -108,7 +108,7 @@ func seedFromSecret(secret string) []byte {
 	return seed[:ed25519.SeedSize]
 }
 
-// New 构造 Handler（内部启动 maxWorkers 个常驻 worker 消费派发队列）。
+// New 构造 Handler（内部启动 defaultWorkers 个常驻 worker 消费派发队列）。
 func New(opts Options) (*Handler, error) {
 	if opts.Secret == "" {
 		return nil, fmt.Errorf("webhook: Secret 不能为空")
@@ -127,10 +127,10 @@ func New(opts Options) (*Handler, error) {
 		opts.Logger = slog.Default()
 	}
 	if opts.QueueSize <= 0 {
-		opts.QueueSize = queueSize
+		opts.QueueSize = defaultQueueSize
 	}
 	if opts.Workers <= 0 {
-		opts.Workers = maxWorkers
+		opts.Workers = defaultWorkers
 	}
 	if opts.OnEventTimeout <= 0 {
 		opts.OnEventTimeout = defaultOnEventTimeout
@@ -181,7 +181,7 @@ func (h *Handler) PublicKey() ed25519.PublicKey {
 // Acknowledged 返回已 ACK 次数（监控用）。
 func (h *Handler) Acknowledged() int64 { return h.acked.Load() }
 
-// Dropped 返回队列满被丢弃的事件数。
+// Dropped 返回所有原因（关闭期/队列满/解析失败）累计丢弃的事件数。
 func (h *Handler) Dropped() int64 { return h.dropped.Load() }
 
 // DroppedByType 返回按事件类型统计的丢弃数（用于区分严重程度的告警）。

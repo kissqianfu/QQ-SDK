@@ -162,7 +162,7 @@ func TestSendGroupBody(t *testing.T) {
 	c := newClient(t, srv, token.NewMemory())
 
 	res, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("你好").ReplyTo("msg-1", 2))
+		send.NewText("你好").ReplyTo("msg-1", 2))
 	if err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
@@ -192,7 +192,7 @@ func TestSendMarkdownWithKeyboardAndReference(t *testing.T) {
 
 	kb := send.Keyboard{Rows: [][]send.Button{{{ID: "b1", Label: "去", ActionType: 0, Link: "https://example.com"}}}}
 	_, err := c.Send(context.Background(), Target{Scene: event.SceneC2C, ID: "u1"},
-		send.Markdown("# 标题").Keyboard(kb).Reference("REFIDX_1"))
+		send.NewMarkdown("# 标题").Keyboard(kb).Reference("REFIDX_1"))
 	if err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
@@ -216,10 +216,10 @@ func TestSendRejectsUnknownSceneAndInvalidMessage(t *testing.T) {
 	})
 	c := newClient(t, srv, token.NewMemory())
 
-	if _, err := c.Send(context.Background(), Target{Scene: 99, ID: "x"}, send.Text("hi")); err == nil {
+	if _, err := c.Send(context.Background(), Target{Scene: 99, ID: "x"}, send.NewText("hi")); err == nil {
 		t.Fatal("Send(unknown scene) error = nil, want error")
 	}
-	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g"}, send.Text("  ")); err == nil {
+	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g"}, send.NewText("  ")); err == nil {
 		t.Fatal("Send(invalid message) error = nil, want error")
 	}
 	if calls != 0 {
@@ -423,7 +423,7 @@ func TestDuplicateErrorIsNotRetried(t *testing.T) {
 		}
 	})
 	c := newClient(t, srv, token.NewMemory())
-	_, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"}, send.Text("hi"))
+	_, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"}, send.NewText("hi"))
 	if err == nil {
 		t.Fatal("Send() error = nil, want APIError")
 	}
@@ -538,7 +538,7 @@ func TestSendMediaBody(t *testing.T) {
 	})
 	c := newClient(t, srv, token.NewMemory())
 
-	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"}, send.Media("file-1")); err != nil {
+	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"}, send.NewMedia("file-1")); err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
 	if gotBody["msg_type"].(float64) != 7 {
@@ -565,7 +565,7 @@ func TestSendActiveMsgSeq(t *testing.T) {
 	})
 	c := newClient(t, srv, token.NewMemory())
 
-	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"}, send.Markdown("hi").Seq(7)); err != nil {
+	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"}, send.NewMarkdown("hi").Seq(7)); err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
 	if gotBody["msg_seq"].(float64) != 7 {

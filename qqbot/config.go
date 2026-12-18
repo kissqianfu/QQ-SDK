@@ -1,65 +1,105 @@
 package qqbot
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/kissqianfu/QQ-SDK/core/api"
-	"github.com/kissqianfu/QQ-SDK/core/token"
 	"github.com/kissqianfu/QQ-SDK/core/transport"
-	"github.com/kissqianfu/QQ-SDK/core/transport/webhook"
-	"github.com/kissqianfu/QQ-SDK/core/transport/ws"
 )
 
-// 内置接入通道（Mode 取值）。
-const (
-	// ModeWS 使用内置 WebSocket 通道（心跳/重连/Resume 由 SDK 管理）。
-	ModeWS = "ws"
-	// ModeWebhook 使用内置 Webhook 通道（回调处理器经 WebhookHTTPHandler() 获取）。
-	ModeWebhook = "webhook"
-)
-
-// Config 是 SDK 构造参数；New 只做校验，不建立连接。
+// Config 是 SDK 通用配置（与接入通道无关）。
+// 构造函数三选一：
+//   - New(cfg)：纯 REST（仅用 Sender），或由 cfg.Transport 提供自定义接入通道；
+//   - NewWS(cfg, WSConfig{})：内置 WebSocket 通道；
+//   - NewWebhook(cfg, WebhookConfig{})：内置 Webhook 回调通道。
 type Config struct {
 	AppID     string
 	AppSecret string
 
-	Transport transport.Transport // 自定义接入通道；nil = 无（仅测试/纯 REST 场景）。与 Mode 互斥
-	HTTP      *http.Client        // nil = 默认带连接池的 client
-	Tokens    token.Store         // nil = 内存实现
-	Logger    *slog.Logger        // nil = 静默（内置通道注入 discard logger）
+	// HTTP 为 nil 时 REST 与内置通道各自按默认配置新建 client（不共享）；非 nil 时 REST 与内置通道共用。
+	HTTP   *http.Client
+	Tokens TokenStore   // nil = 内存实现
+	Logger *slog.Logger // nil = 静默
 
 	// BaseURL / TokenURL 覆盖 REST 与 token 端点（沙箱/测试用）；空 = 官方正式地址。
 	BaseURL  string
 	TokenURL string
 
-	// Mode 选择内置接入通道："ws" / "webhook"；空 = 不内置（由 Transport 提供）。与 Transport 互斥。
-	Mode string
-
-	// WSOptions 仅 Mode=ws 时生效；AppID/Token/HTTP/Logger 由门面自动回填。
-	WSOptions *ws.Options
-
-	// WebhookOptions 仅 Mode=webhook 时生效；Secret/AppID/Logger 由门面回填，
-	// OnEvent 由门面接管（禁止自行设置）。
-	WebhookOptions *webhook.Options
+	// Transport 是自定义接入通道，仅 New() 使用；NewWS/NewWebhook 时必须为空。
+	Transport transport.Transport
 
 	// Quota 是出站主动消息三层配额；nil 用默认口径，QuotaConfig.Disable 可整体关闭。
-	Quota *api.QuotaConfig
+	Quota *QuotaConfig
 
 	// RetryNonIdempotent 为 true 时非幂等请求（POST）遇到 5xx 也重试（默认不重试）。
 	RetryNonIdempotent bool
 
 	// Retry 控制 REST 重试；nil = 默认（3 次尝试 / 100ms 基退避 / Retry-After 上限 30s）。
-	Retry *api.RetryConfig
+	Retry *RetryConfig
 
 	// MaxContentLen 是文本/Markdown 正文上限（rune 计；0 = 不校验）。
 	MaxContentLen int
 }
 
-// Validate 校验必填项与 Mode/Transport 互斥关系；New 内部会调用。
+// WSConfig 是内置 WebSocket 通道选项；AppID / Token / HTTP / Logger 由 Config 统一提供。
+type WSConfig struct {
+	Intents uint32
+	Shard   Shard
+
+	// SessionStore 持久化会话与 seq；nil = 进程内内存（跨重启走重新 Identify）。
+	SessionStore SessionStore
+
+	// GatewayURL 非空时直接拨号（忽略 GatewayEndpoint / GatewayBot）；为空时先 GET GatewayEndpoint 换取 wss 地址。
+	GatewayURL      string
+	GatewayEndpoint string
+	// GatewayBot 为 true 时改用 GET /gateway/bot（可拿分片建议与 session 限额）。
+	GatewayBot bool
+
+	// Dialer 覆盖 WebSocket 拨号器（代理/自定义 TLS）；nil = websocket.DefaultDialer。
+	Dialer *websocket.Dialer
+
+	// HeartbeatInterval ≤0 时用 Hello 下发的值。
+	HeartbeatInterval time.Duration
+	// StaleTimeout 是读空闲判死阈值；≤0 = 默认 2×心跳间隔。
+	StaleTimeout time.Duration
+
+	// Dedupe 是事件幂等钩子：返回 false 表示重复事件，直接跳过。
+	Dedupe func(ctx context.Context, eventID string) (bool, error)
+}
+
+// WebhookEventMeta 是 Webhook 去重与丢弃回调所需的信封元数据（ID 用最外层 id）。
+type WebhookEventMeta struct {
+	ID   string
+	Type string
+	Raw  []byte
+}
+
+// WebhookConfig 是内置 Webhook 通道选项；Secret / AppID / Logger 由 Config 提供，OnEvent 由门面接管（事件经 Events() 输出）。
+type WebhookConfig struct {
+	// Window 是时间戳校验窗口（≤0 = 默认）。MaxBody 是请求体上限（≤0 = 默认）。
+	Window  time.Duration
+	MaxBody int64
+
+	// QueueSize / Workers 是异步派发队列容量与消费并发（≤0 = 默认 256 / 32）。
+	QueueSize int
+	Workers   int
+
+	// Deduper 可选：返回 false 表示重复（只 ACK、不回调）。
+	Deduper func(ctx context.Context, meta WebhookEventMeta) (bool, error)
+	// OnDrop 可选：事件被丢弃时回调（在 HTTP 请求 goroutine 上执行，必须快速返回）。
+	OnDrop func(meta WebhookEventMeta)
+	// OnEventTimeout 是单条事件处理超时（≤0 = 默认 30s）。
+	OnEventTimeout time.Duration
+}
+
+// Validate 校验必填项与配置合法性；New / NewWS / NewWebhook 装配 REST 客户端时都会调用。
 func (c *Config) Validate() error {
 	var errs []string
 	add := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
@@ -69,40 +109,6 @@ func (c *Config) Validate() error {
 	}
 	if strings.TrimSpace(c.AppSecret) == "" {
 		add("AppSecret 不能为空")
-	}
-	switch c.Mode {
-	case "", ModeWS, ModeWebhook:
-	default:
-		add("Mode 仅支持 %q / %q（或空）", ModeWS, ModeWebhook)
-	}
-	if c.Mode != "" && c.Transport != nil {
-		add("Mode 与 Transport 互斥：内置通道由 Mode 决定，自定义通道请留空 Mode")
-	}
-	// 选项与模式必须匹配。
-	if c.Mode != ModeWS && c.WSOptions != nil {
-		add("WSOptions 仅在 Mode=%q 时生效（当前 Mode=%q）", ModeWS, c.Mode)
-	}
-	if c.Mode != ModeWebhook && c.WebhookOptions != nil {
-		add("WebhookOptions 仅在 Mode=%q 时生效（当前 Mode=%q）", ModeWebhook, c.Mode)
-	}
-	if c.WebhookOptions != nil && c.WebhookOptions.OnEvent != nil {
-		add("WebhookOptions.OnEvent 由门面接管（事件走 Events()），请勿自行设置")
-	}
-	// Token/Secret/AppID 由门面回填。
-	if c.WSOptions != nil && c.WSOptions.Token != nil {
-		add("WSOptions.Token 由门面回填（复用 REST token 缓存），请勿自行设置")
-	}
-	if c.WSOptions != nil && c.WSOptions.AppID != "" && strings.TrimSpace(c.WSOptions.AppID) != strings.TrimSpace(c.AppID) {
-		add("WSOptions.AppID 必须为空或与 Config.AppID 一致")
-	}
-	if c.WebhookOptions != nil {
-		if s := strings.TrimSpace(c.WebhookOptions.AppID); s != "" && s != strings.TrimSpace(c.AppID) {
-			add("WebhookOptions.AppID 必须为空或与 Config.AppID 一致")
-		}
-		if s := strings.TrimSpace(c.WebhookOptions.Secret); s != "" && s != strings.TrimSpace(c.AppSecret) {
-			// 验签只认 AppSecret，传别的值会让所有回调 401。
-			add("WebhookOptions.Secret 必须为空或与 Config.AppSecret 一致")
-		}
 	}
 	if c.MaxContentLen < 0 {
 		add("MaxContentLen 不能为负数（0 = 不校验）")
@@ -130,3 +136,9 @@ func (c *Config) Validate() error {
 	}
 	return nil
 }
+
+// QuotaConfig / RetryConfig 是 api 配置类型的门面别名（与 Config 字段对应，省一次 import）。
+type (
+	QuotaConfig = api.QuotaConfig
+	RetryConfig = api.RetryConfig
+)

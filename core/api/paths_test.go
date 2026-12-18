@@ -58,6 +58,36 @@ func TestItemPathEscapes(t *testing.T) {
 	}
 }
 
+// TestPathBuildersEscapeDotSegments 保证每个动态段（含第二段）都编码 "."/".."，
+// 防止 dot-segment 归一化把请求改写到同主机其他路径（网关按归一化后的路径路由）。
+func TestPathBuildersEscapeDotSegments(t *testing.T) {
+	// 点段先被替换成 %2E 再经 PathEscape，% 也被编码，故 wire 输出为 %252E。
+	// 关键是结果里没有裸 "."/".."，网关解码一次后不再是点段，无法改写路由。
+	cases := []struct{ name, got, want string }{
+		{"groupPath 第一段", groupPath("..", "/info"), "/v2/groups/%252E%252E/info"},
+		{"userPath 第一段", userPath("..", "/info"), "/v2/users/%252E%252E/info"},
+		{"groupMemberPath 第一段", groupMemberPath("..", "m1"), "/v2/groups/%252E%252E/members/m1"},
+		{"groupMemberPath 第二段", groupMemberPath("g1", ".."), "/v2/groups/g1/members/%252E%252E"},
+		{"approvalJoinRequestPath 第二段", approvalJoinRequestPath("g1", ".."), "/v2/groups/g1/approval_join_request/%252E%252E"},
+		{"sceneMessagePath msgID", mustSceneMessagePath(t, event.SceneGroup, "g1", ".."), "/v2/groups/g1/messages/%252E%252E"},
+		{"单点段", groupMemberPath("g1", "."), "/v2/groups/g1/members/%252E"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("%s = %q，期望 %q", c.name, c.got, c.want)
+		}
+	}
+}
+
+func mustSceneMessagePath(t *testing.T, scene event.Scene, targetID, msgID string) string {
+	t.Helper()
+	p, err := sceneMessagePath(scene, targetID, msgID)
+	if err != nil {
+		t.Fatalf("sceneMessagePath: %v", err)
+	}
+	return p
+}
+
 // TestScenePath 覆盖两种场景与两条拒绝分支。
 func TestScenePath(t *testing.T) {
 	if p, err := scenePath(event.SceneGroup, "g1", "/messages"); err != nil || p != "/v2/groups/g1/messages" {

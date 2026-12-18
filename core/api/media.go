@@ -88,7 +88,8 @@ func (c *Client) UploadFileDetail(ctx context.Context, scene event.Scene, target
 		return nil, fmt.Errorf("api: upload url 不能为空")
 	}
 	if u, err := url.Parse(fileURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, fmt.Errorf("api: upload url 必须是 http(s) 绝对地址（当前 %q）", fileURL)
+		// 不回显原始 URL：query/userinfo/fragment 可能携带预签名凭证（与 redactPutErr 同口径）。
+		return nil, fmt.Errorf("api: upload url 必须是 http(s) 绝对地址")
 	}
 	if err := validateFileType(fileType); err != nil {
 		return nil, err
@@ -163,8 +164,8 @@ func (c *Client) uploadMediaDetail(ctx context.Context, scene event.Scene, targe
 	}, nil
 }
 
-// UploadPrepare 申请分片上传，返回 upload_id、分片大小与各分片预签名 URL。
-func (c *Client) UploadPrepare(ctx context.Context, scene event.Scene, targetID string, req UploadPrepareRequest) (*UploadPrepareResult, error) {
+// PrepareUpload 申请分片上传，返回 upload_id、分片大小与各分片预签名 URL。
+func (c *Client) PrepareUpload(ctx context.Context, scene event.Scene, targetID string, req UploadPrepareRequest) (*UploadPrepareResult, error) {
 	if err := validatePrepare(req); err != nil {
 		return nil, err
 	}
@@ -384,7 +385,7 @@ func (c *Client) UploadFileBytes(ctx context.Context, scene event.Scene, targetI
 		return "", err
 	}
 	md5Hex, sha1Hex, md5TenMHex := uploadDigests(data)
-	prep, err := c.UploadPrepare(ctx, scene, targetID, UploadPrepareRequest{
+	prep, err := c.PrepareUpload(ctx, scene, targetID, UploadPrepareRequest{
 		FileType: fileType,
 		FileSize: int64(len(data)),
 		FileName: fileName,

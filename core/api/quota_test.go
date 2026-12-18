@@ -70,7 +70,7 @@ func newQuotaClient(t *testing.T, q *QuotaConfig) (*Client, *fakeClock, *atomic.
 // sendActive 发一条主动消息（无锚点）。
 func sendActive(t *testing.T, c *Client, scene event.Scene, id string) error {
 	t.Helper()
-	_, err := c.Send(context.Background(), Target{Scene: scene, ID: id}, send.Text("hi"))
+	_, err := c.Send(context.Background(), Target{Scene: scene, ID: id}, send.NewText("hi"))
 	return err
 }
 
@@ -152,7 +152,7 @@ func TestQuotaRefundOuterToken(t *testing.T) {
 	}
 }
 
-// TestQuotaDailyLimitResetsNextDay 日上限只查不消耗，且跨日（UTC+8 00:00）重置。
+// TestQuotaDailyLimitResetsNextDay 日上限按成功发送预占计数，且跨日（UTC+8 00:00）重置。
 func TestQuotaDailyLimitResetsNextDay(t *testing.T) {
 	c, clk, _ := newQuotaClient(t, &QuotaConfig{GroupQPM: 1000, DailyPerTarget: 2})
 	for i := 0; i < 2; i++ {
@@ -177,7 +177,7 @@ func TestQuotaPassiveBypass(t *testing.T) {
 	c, _, _ := newQuotaClient(t, &QuotaConfig{GroupQPM: 1, SingleQPS: 1, RelationQPM: 1, DailyPerTarget: 1})
 	for i := 0; i < 10; i++ {
 		_, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-			send.Text("回").ReplyTo("msg-1", i+1))
+			send.NewText("回").ReplyTo("msg-1", i+1))
 		if err != nil {
 			t.Fatalf("被动回复第 %d 条被拦: %v", i+1, err)
 		}
@@ -196,11 +196,10 @@ func TestQuotaKeysBounded(t *testing.T) {
 	// 直接打 acquire（不经 HTTP）：这里验的是键表容量，不是网络路径。
 	for i := 0; i < keyCap+500; i++ {
 		id := "g" + itoa(i)
+		// acquire 在锁内原子预占日计数，无需发送后再记。
 		if err := q.acquire(event.SceneGroup, id); err != nil {
 			t.Fatalf("第 %d 条应通过: %v", i, err)
 		}
-		// 日计数只在发送成功后记（noteSent），这里模拟成功发送。
-		q.noteSent(event.SceneGroup, id)
 	}
 	if len(q.relations) > keyCap {
 		t.Fatalf("关系表 %d 超过上限 %d", len(q.relations), keyCap)
@@ -251,6 +250,35 @@ func TestLocalThrottleNotConfusedWith429(t *testing.T) {
 	}
 	if errors.Is(local, platform) {
 		t.Fatal("本地限流不该等于平台错误")
+	}
+}
+
+// TestQuotaDailyLimitConcurrent 并发申请时日上限不被越过：检查与预占在同一把锁内，
+// N 个 goroutine 同时 acquire，恰好 limit 个通过（旧实现只查不占会全部通过）。
+func TestQuotaDailyLimitConcurrent(t *testing.T) {
+	const limit = 3
+	const n = 32
+	q := newQuota(&QuotaConfig{DailyPerTarget: limit})
+	var ok atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if err := q.acquire(event.SceneGroup, "g1"); err == nil {
+				ok.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if got := ok.Load(); got != limit {
+		t.Fatalf("并发 acquire 成功 %d 个，期望恰好日上限 %d", got, limit)
+	}
+	if q.daily[quotaKey(event.SceneGroup, "g1")] != limit {
+		t.Fatalf("日计数 = %d，期望 %d", q.daily[quotaKey(event.SceneGroup, "g1")], limit)
 	}
 }
 

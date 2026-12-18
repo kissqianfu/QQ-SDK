@@ -111,6 +111,9 @@ func TestValidatePresignedURL(t *testing.T) {
 		"http://0.0.0.0/upload",
 		"http://[fe80::1]/upload",
 		"https://example.com/a\n?token=secret",
+		"https://127.0.0.1/upload", // 回环字面量在 https 下是 SSRF 跳板，拒绝（http 回环保留给 mock）
+		"https://localhost/upload",
+		"https://[::1]:8443/upload",
 	}
 	for _, raw := range bad {
 		err := ValidatePresignedURL("presigned_url", raw)

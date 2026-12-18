@@ -263,7 +263,7 @@ func TestCheckPresignedURL(t *testing.T) {
 }
 
 // TestUploadPrepareErrors 验证预上传响应异常处理。
-func TestUploadPrepareErrors(t *testing.T) {
+func TestPrepareUploadErrors(t *testing.T) {
 	cases := []struct{ name, body string }{
 		{"缺 upload_id", `{"block_size":"2","parts":[{"index":0,"presigned_url":"http://x/0","block_size":"2"}]}`},
 		{"block_size 非法", `{"upload_id":"up","block_size":"abc","parts":[]}`},

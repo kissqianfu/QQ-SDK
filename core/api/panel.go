@@ -152,8 +152,8 @@ func (c *Client) CreatePanel(ctx context.Context, req PanelCreateRequest) (strin
 	return out.PanelID, nil
 }
 
-// PanelDetail 查询指定指令面板的完整配置详情（含关联的用户/群 openid 列表，30 QPM）。
-func (c *Client) PanelDetail(ctx context.Context, panelID string) (*PanelRecord, error) {
+// GetPanel 查询指定指令面板的完整配置详情（含关联的用户/群 openid 列表，30 QPM）。
+func (c *Client) GetPanel(ctx context.Context, panelID string) (*PanelRecord, error) {
 	if panelID == "" {
 		return nil, fmt.Errorf("api: panel_id 不能为空")
 	}
@@ -201,6 +201,9 @@ func (c *Client) UpdatePanelTargets(ctx context.Context, panelID string, req Pan
 	}
 	if req.Op != PanelTargetOpAdd && req.Op != PanelTargetOpDel {
 		return fmt.Errorf("api: op 仅支持 add/del，当前 %q", req.Op)
+	}
+	if len(req.UserOpenIDs) > maxPanelTargets || len(req.GroupOpenIDs) > maxPanelTargets {
+		return fmt.Errorf("api: 关联用户/群一次最多 %d 个", maxPanelTargets)
 	}
 	return c.requestJSON(ctx, http.MethodPut, panelPath(panelID, "/target"), req, "update panel targets "+panelID, nil)
 }

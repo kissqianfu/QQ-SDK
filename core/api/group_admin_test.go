@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kissqianfu/QQ-SDK/core/event"
 	"github.com/kissqianfu/QQ-SDK/core/token"
 )
 
@@ -55,9 +56,9 @@ func TestGroupMembersAndBlacklist(t *testing.T) {
 		t.Fatalf("query = %q, want cursor=c1", gotQueries[0])
 	}
 
-	m, err := c.GroupMemberInfo(context.Background(), "g1", "m1")
+	m, err := c.GetGroupMemberInfo(context.Background(), "g1", "m1")
 	if err != nil || m.MemberOpenID != "m1" {
-		t.Fatalf("GroupMemberInfo() = %+v, %v", m, err)
+		t.Fatalf("GetGroupMemberInfo() = %+v, %v", m, err)
 	}
 
 	bl, err := c.ListMemberBlacklist(context.Background(), "g1", "", 0)
@@ -151,7 +152,7 @@ func TestSetGroupMemberMute(t *testing.T) {
 	}
 }
 
-func TestJoinRequestListAndApproval(t *testing.T) {
+func TestListJoinRequestsAndReview(t *testing.T) {
 	var gotPath string
 	var gotBody map[string]any
 	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -170,30 +171,30 @@ func TestJoinRequestListAndApproval(t *testing.T) {
 	})
 	c := newClient(t, srv, token.NewMemory())
 
-	list, err := c.JoinRequestList(context.Background(), "g1", "", 0)
+	list, err := c.ListJoinRequests(context.Background(), "g1", "", 0)
 	if err != nil || len(list.List) != 1 {
-		t.Fatalf("JoinRequestList() = %+v, %v", list, err)
+		t.Fatalf("ListJoinRequests() = %+v, %v", list, err)
 	}
 	jr := list.List[0]
-	if jr.JoinRequestID != "j1" || jr.ApplySource != JoinApplySelf || jr.VerifyInfo == nil || len(jr.VerifyInfo.ReviewQAList) != 1 {
+	if jr.JoinRequestID != "j1" || jr.ApplySource != event.JoinApplySelf || jr.VerifyInfo == nil || len(jr.VerifyInfo.ReviewQAList) != 1 {
 		t.Fatalf("join request = %+v", jr)
 	}
 
-	err = c.ApprovalJoinRequest(context.Background(), "g1", "m1", JoinApprovalRequest{
+	err = c.ReviewJoinRequest(context.Background(), "g1", "m1", JoinApprovalRequest{
 		Op: JoinOpDecline, JoinRequestID: "j1", RejectReason: "满员", AddToMemberBlacklist: true,
 	})
 	if err != nil {
-		t.Fatalf("ApprovalJoinRequest() error = %v", err)
+		t.Fatalf("ReviewJoinRequest() error = %v", err)
 	}
 	if gotPath != "/v2/groups/g1/approval_join_request/m1" || gotBody["op"] != "decline" || gotBody["join_request_id"] != "j1" {
 		t.Fatalf("path=%q body=%+v", gotPath, gotBody)
 	}
 
 	// 本地校验。
-	if err := c.ApprovalJoinRequest(context.Background(), "g1", "m1", JoinApprovalRequest{Op: "ok"}); err == nil {
+	if err := c.ReviewJoinRequest(context.Background(), "g1", "m1", JoinApprovalRequest{Op: "ok"}); err == nil {
 		t.Fatal("非法 op 应该报错")
 	}
-	if err := c.ApprovalJoinRequest(context.Background(), "g1", "m1", JoinApprovalRequest{Op: JoinOpApprove}); err == nil {
+	if err := c.ReviewJoinRequest(context.Background(), "g1", "m1", JoinApprovalRequest{Op: JoinOpApprove}); err == nil {
 		t.Fatal("缺 join_request_id 应该报错")
 	}
 }

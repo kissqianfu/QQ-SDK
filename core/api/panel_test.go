@@ -82,9 +82,9 @@ func TestPanelLifecycle(t *testing.T) {
 		t.Fatalf("UpdatePanel() = %d, %v", ver, err)
 	}
 
-	detail, err := c.PanelDetail(ctx, id)
+	detail, err := c.GetPanel(ctx, id)
 	if err != nil {
-		t.Fatalf("PanelDetail() error = %v", err)
+		t.Fatalf("GetPanel() error = %v", err)
 	}
 	if detail.Scope != PanelScopeGroup || detail.TargetType != PanelTargetSpecific ||
 		len(detail.Panel.Items) != 1 || len(detail.GroupOpenIDs) != 1 {
@@ -170,8 +170,8 @@ func TestPanelValidation(t *testing.T) {
 	if err := c.DeletePanel(ctx, ""); err == nil {
 		t.Fatal("DeletePanel(\"\") error = nil, want 校验错误")
 	}
-	if _, err := c.PanelDetail(ctx, ""); err == nil {
-		t.Fatal("PanelDetail(\"\") error = nil, want 校验错误")
+	if _, err := c.GetPanel(ctx, ""); err == nil {
+		t.Fatal("GetPanel(\"\") error = nil, want 校验错误")
 	}
 	if _, err := c.UpdatePanel(ctx, "", Panel{}); err == nil {
 		t.Fatal("UpdatePanel(\"\") error = nil, want 校验错误")

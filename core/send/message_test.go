@@ -6,14 +6,14 @@ import (
 )
 
 func TestTextMessage(t *testing.T) {
-	m := Text("你好")
+	m := NewText("你好")
 	if m.Kind() != KindText || m.Content() != "你好" {
 		t.Fatalf("Text() = kind=%v content=%q", m.Kind(), m.Content())
 	}
 	if err := m.Validate(); err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
-	if err := Text("   ").Validate(); err == nil {
+	if err := NewText("   ").Validate(); err == nil {
 		t.Fatal("Validate(blank text) = nil, want error")
 	}
 	if err := (*Message)(nil).Validate(); err == nil {
@@ -22,27 +22,27 @@ func TestTextMessage(t *testing.T) {
 }
 
 func TestReplyAndReference(t *testing.T) {
-	m := Text("hi").ReplyTo("msg-1", 2).Reference("ref-1")
+	m := NewText("hi").ReplyTo("msg-1", 2).Reference("ref-1")
 	if id, seq := m.Reply(); id != "msg-1" || seq != 2 {
 		t.Fatalf("Reply() = %q/%d, want msg-1/2", id, seq)
 	}
 	if m.ReferenceIdx() != "ref-1" {
 		t.Fatalf("ReferenceIdx() = %q", m.ReferenceIdx())
 	}
-	if err := Text("hi").ReplyTo("msg-1", 0).Validate(); err == nil {
+	if err := NewText("hi").ReplyTo("msg-1", 0).Validate(); err == nil {
 		t.Fatal("Validate(seq=0) = nil, want error")
 	}
 }
 
 func TestSeqForActive(t *testing.T) {
-	m := Text("hi").Seq(3)
+	m := NewText("hi").Seq(3)
 	if m.SeqNo() != 3 {
 		t.Fatalf("SeqNo() = %d, want 3", m.SeqNo())
 	}
 	if err := m.Validate(); err != nil {
 		t.Fatalf("Validate(active seq) error = %v", err)
 	}
-	if err := Text("hi").Seq(-1).Validate(); err == nil {
+	if err := NewText("hi").Seq(-1).Validate(); err == nil {
 		t.Fatal("Validate(negative seq) = nil, want error")
 	}
 }
@@ -104,7 +104,7 @@ func TestCheckHTTPSRedactsToken(t *testing.T) {
 
 func TestKeyboardValidation(t *testing.T) {
 	ok := Keyboard{Rows: [][]Button{{{ID: "1", Label: "按钮", ActionType: 2, ActionData: "/help"}}}}
-	if err := Text("x").Keyboard(ok).Validate(); err != nil {
+	if err := NewText("x").Keyboard(ok).Validate(); err != nil {
 		t.Fatalf("Validate(valid keyboard) error = %v", err)
 	}
 
@@ -120,7 +120,7 @@ func TestKeyboardValidation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := Text("x").Keyboard(tt.kb).Validate()
+			err := NewText("x").Keyboard(tt.kb).Validate()
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Validate() = %v, want error mentioning %q", err, tt.want)
 			}
@@ -129,26 +129,26 @@ func TestKeyboardValidation(t *testing.T) {
 }
 
 func TestMediaValidation(t *testing.T) {
-	if err := Media("file-info").Validate(); err != nil {
+	if err := NewMedia("file-info").Validate(); err != nil {
 		t.Fatalf("Validate(media) error = %v", err)
 	}
-	if err := Media("").Validate(); err == nil {
+	if err := NewMedia("").Validate(); err == nil {
 		t.Fatal("Validate(empty media) = nil, want error")
 	}
 }
 
 func TestButtonModalValidation(t *testing.T) {
-	ok := Text("hi").Keyboard(Keyboard{Rows: [][]Button{{{ID: "b1", Label: "确认", ActionType: 1, ActionData: "go",
+	ok := NewText("hi").Keyboard(Keyboard{Rows: [][]Button{{{ID: "b1", Label: "确认", ActionType: 1, ActionData: "go",
 		Modal: &Modal{Content: "确定要执行吗？", ConfirmText: "确定", CancelText: "取消"}}}}})
 	if err := ok.Validate(); err != nil {
 		t.Fatalf("Validate(modal ok) error = %v", err)
 	}
-	bad := Text("hi").Keyboard(Keyboard{Rows: [][]Button{{{ID: "b1", Label: "x", ActionType: 1, ActionData: "go",
+	bad := NewText("hi").Keyboard(Keyboard{Rows: [][]Button{{{ID: "b1", Label: "x", ActionType: 1, ActionData: "go",
 		Modal: &Modal{Content: "看 https://example.com 这个"}}}}})
 	if err := bad.Validate(); err == nil {
 		t.Fatal("Validate(modal with URL) = nil, want error")
 	}
-	long := Text("hi").Keyboard(Keyboard{Rows: [][]Button{{{ID: "b1", Label: "x", ActionType: 1, ActionData: "go",
+	long := NewText("hi").Keyboard(Keyboard{Rows: [][]Button{{{ID: "b1", Label: "x", ActionType: 1, ActionData: "go",
 		Modal: &Modal{Content: strings.Repeat("长", 41)}}}}})
 	if err := long.Validate(); err == nil {
 		t.Fatal("Validate(modal content >40) = nil, want error")
@@ -172,13 +172,13 @@ func TestMarkdownTemplateValidation(t *testing.T) {
 }
 
 func TestReplyAnchorsMutuallyExclusive(t *testing.T) {
-	if err := Text("x").ReplyTo("m-1", 1).ReplyToEvent("ev-1", 1).Validate(); err == nil {
+	if err := NewText("x").ReplyTo("m-1", 1).ReplyToEvent("ev-1", 1).Validate(); err == nil {
 		t.Fatal("Validate(msg_id + event_id) = nil, want error")
 	}
-	if err := Text("x").ReplyToEvent("ev-1", 1).Validate(); err != nil {
+	if err := NewText("x").ReplyToEvent("ev-1", 1).Validate(); err != nil {
 		t.Fatalf("Validate(event anchor) error = %v", err)
 	}
-	evID, seq := Text("x").ReplyToEvent("ev-1", 2).ReplyEvent()
+	evID, seq := NewText("x").ReplyToEvent("ev-1", 2).ReplyEvent()
 	if evID != "ev-1" || seq != 2 {
 		t.Fatalf("ReplyEvent() = %q/%d", evID, seq)
 	}
@@ -186,10 +186,10 @@ func TestReplyAnchorsMutuallyExclusive(t *testing.T) {
 
 func TestKeyboardAndTemplateMutuallyExclusive(t *testing.T) {
 	kb := Keyboard{Rows: [][]Button{{{ID: "1", Label: "按钮", ActionType: 2, ActionData: "/x"}}}}
-	if err := Text("x").Keyboard(kb).KeyboardTemplate("kb-1").Validate(); err == nil {
+	if err := NewText("x").Keyboard(kb).KeyboardTemplate("kb-1").Validate(); err == nil {
 		t.Fatal("Validate(keyboard + template id) = nil, want error")
 	}
-	if err := Text("x").KeyboardTemplate("kb-1").Validate(); err != nil {
+	if err := NewText("x").KeyboardTemplate("kb-1").Validate(); err != nil {
 		t.Fatalf("Validate(keyboard template) error = %v", err)
 	}
 }

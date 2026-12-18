@@ -1,18 +1,20 @@
 package qqbot
 
-// ingress.go 是内置接入通道（ws / webhook）的装配层。
+// ingress.go 是内置接入通道（ws / webhook）的装配与事件出口。
 // 事件只从 Events() 出；收尾顺序固定：关 stop → 关 webhook handler → 关 done/events。
 
 import (
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"log/slog"
+	"net/http"
 
+	"github.com/kissqianfu/QQ-SDK/core/api"
 	"github.com/kissqianfu/QQ-SDK/core/event"
-	"github.com/kissqianfu/QQ-SDK/core/qqtypes"
 	"github.com/kissqianfu/QQ-SDK/core/transport"
-	"github.com/kissqianfu/QQ-SDK/core/transport/webhook"
-	"github.com/kissqianfu/QQ-SDK/core/transport/ws"
+	"github.com/kissqianfu/QQ-SDK/internal/transport/webhook"
+	"github.com/kissqianfu/QQ-SDK/internal/transport/ws"
 )
 
 // loggerOrDiscard 落实「Config.Logger == nil = 静默」的约定。
@@ -23,66 +25,89 @@ func loggerOrDiscard(l *slog.Logger) *slog.Logger {
 	return slog.New(slog.DiscardHandler)
 }
 
-// buildIngress 按 Config.Mode 装配内置通道；Validate 已保证参数互斥/取值合法。
-func (c *Client) buildIngress() error {
-	switch c.cfg.Mode {
-	case "":
-		return nil // 兼容旧用法：由宿主提供 Transport（或纯 REST）
-	case ModeWS:
-		return c.buildWS()
-	case ModeWebhook:
-		return c.buildWebhook()
-	default:
-		return fmt.Errorf("qqbot: 未知 Mode %q", c.cfg.Mode)
+// newWSTransport 把 Config + WSConfig 映射为内部 ws.Options：
+// AppID / Token / HTTP / Logger 统一由门面回填（Token 复用 REST 缓存与 401 换票）。
+func newWSTransport(cfg Config, opts WSConfig, apiClient *api.Client) (transport.Transport, error) {
+	wsOpts := ws.Options{
+		AppID:             cfg.AppID,
+		Token:             apiClient.Token,
+		Intents:           opts.Intents,
+		Shard:             opts.Shard,
+		SessionStore:      opts.SessionStore,
+		Logger:            loggerOrDiscard(cfg.Logger),
+		GatewayURL:        opts.GatewayURL,
+		GatewayEndpoint:   opts.GatewayEndpoint,
+		GatewayBot:        opts.GatewayBot,
+		Dialer:            opts.Dialer,
+		HTTP:              cfg.HTTP, // 代理/自定义 CA 与 REST 共用
+		HeartbeatInterval: opts.HeartbeatInterval,
+		StaleTimeout:      opts.StaleTimeout,
+		Dedupe:            opts.Dedupe,
 	}
-}
-
-// buildWS 装配 ws 通道：把门面持有的凭证/HTTP/日志回填进选项，再交给 ws.New。
-func (c *Client) buildWS() error {
-	opts := ws.Options{}
-	if c.cfg.WSOptions != nil {
-		opts = *c.cfg.WSOptions // 值拷贝：不把门面回填写回调用方的结构体
-	}
-	opts.AppID = qqtypes.FirstNonEmpty(opts.AppID, c.cfg.AppID)
-	// Token 硬覆盖：WS 鉴权必须复用 REST 的 token 缓存与 401 换票（Validate 已禁止用户自设）。
-	opts.Token = c.api.Token
-	// 代理/自定义 CA 必须与 REST 共用。
-	if opts.HTTP == nil {
-		opts.HTTP = c.cfg.HTTP
-	}
-	if opts.SessionStore == nil {
+	if wsOpts.SessionStore == nil {
 		// 未注入时使用内存 SessionStore；断线窗口内的事件仅靠 Resume 补发。
-		opts.SessionStore = ws.NewMemorySession()
+		wsOpts.SessionStore = ws.NewMemorySession()
 	}
-	if opts.Logger == nil {
-		opts.Logger = loggerOrDiscard(c.cfg.Logger)
-	}
-	tr, err := ws.New(opts)
+	tr, err := ws.New(wsOpts)
 	if err != nil {
-		return fmt.Errorf("qqbot: 构造 ws 通道: %w", err)
+		return nil, fmt.Errorf("qqbot: 构造 ws 通道: %w", err)
 	}
-	c.cfg.Transport = tr
-	return nil
+	return tr, nil
 }
 
-// buildWebhook 装配 webhook 通道：OnEvent 由门面独占（Validate 已禁止宿主自行设置）。
-func (c *Client) buildWebhook() error {
-	opts := webhook.Options{}
-	if c.cfg.WebhookOptions != nil {
-		opts = *c.cfg.WebhookOptions
+// newWebhookHandler 把 Config + WebhookConfig 映射为内部 webhook.Options：
+// Secret / AppID / Logger 由门面回填，OnEvent 由门面独占。
+func newWebhookHandler(cfg Config, opts WebhookConfig, onEvent func(context.Context, *event.Event)) (*webhook.Handler, error) {
+	whOpts := webhook.Options{
+		Secret:         cfg.AppSecret,
+		AppID:          cfg.AppID,
+		Window:         opts.Window,
+		MaxBody:        opts.MaxBody,
+		Logger:         loggerOrDiscard(cfg.Logger),
+		QueueSize:      opts.QueueSize,
+		Workers:        opts.Workers,
+		OnEventTimeout: opts.OnEventTimeout,
+		OnEvent:        onEvent,
 	}
-	opts.Secret = qqtypes.FirstNonEmpty(opts.Secret, c.cfg.AppSecret)
-	opts.AppID = qqtypes.FirstNonEmpty(opts.AppID, c.cfg.AppID)
-	if opts.Logger == nil {
-		opts.Logger = loggerOrDiscard(c.cfg.Logger)
+	if d := opts.Deduper; d != nil {
+		whOpts.Deduper = func(ctx context.Context, meta webhook.EventMeta) (bool, error) {
+			return d(ctx, WebhookEventMeta{ID: meta.ID, Type: meta.Type, Raw: meta.Raw})
+		}
 	}
-	opts.OnEvent = c.onWebhookEvent
-	h, err := webhook.New(opts)
+	if od := opts.OnDrop; od != nil {
+		whOpts.OnDrop = func(meta webhook.EventMeta) {
+			od(WebhookEventMeta{ID: meta.ID, Type: meta.Type, Raw: meta.Raw})
+		}
+	}
+	h, err := webhook.New(whOpts)
 	if err != nil {
-		return fmt.Errorf("qqbot: 构造 webhook 通道: %w", err)
+		return nil, fmt.Errorf("qqbot: 构造 webhook 通道: %w", err)
 	}
-	c.wh = h
-	return nil
+	return h, nil
+}
+
+// WebhookHandler 是内置 Webhook 通道的回调处理器：标准 http.Handler 加监控与关闭。
+type WebhookHandler interface {
+	http.Handler
+	// Acknowledged 返回已 ACK 次数。
+	Acknowledged() int64
+	// Dropped 返回所有原因（关闭期/队列满/解析失败）累计丢弃的事件数。
+	Dropped() int64
+	// DroppedByType 返回按事件类型统计的丢弃数。
+	DroppedByType() map[string]int64
+	// PublicKey 返回验签公钥（自检/测试用）。
+	PublicKey() ed25519.PublicKey
+	// Close 幂等关闭：停止接收新事件并等待已入队事件处理完。
+	Close()
+}
+
+// WebhookHTTPHandler 返回 webhook 回调处理器，业务挂到自己的路由（如 /callback）。
+// 非 webhook 模式返回 nil；应在启动 HTTP server 之前调用。
+func (c *Client) WebhookHTTPHandler() WebhookHandler {
+	if c.wh == nil {
+		return nil
+	}
+	return c.wh
 }
 
 // onWebhookEvent 是门面独占的 OnEvent：stop 优先判定，ctx 由 OnEventTimeout 控制。
@@ -120,10 +145,6 @@ func (c *Client) deliver(ev *event.Event, cancel <-chan struct{}) bool {
 		return false
 	}
 }
-
-// WebhookHTTPHandler 返回 webhook 回调处理器，业务挂到自己的路由（如 /alertbot/callback）。
-// 非 webhook 模式返回 nil；应在启动 HTTP server 之前调用。
-func (c *Client) WebhookHTTPHandler() *webhook.Handler { return c.wh }
 
 // runWebhook 是 webhook 模式的 Run：只等取消，收尾统一在 finalize 里做（先关 stop 再关 handler，避免死锁）。
 func (c *Client) runWebhook(ctx context.Context) error {

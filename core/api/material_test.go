@@ -47,9 +47,9 @@ func TestUploadMaterialChain(t *testing.T) {
 	base = srv.URL
 	c := newClient(t, srv, token.NewMemory())
 
-	ticket, err := c.MaterialPrepare(context.Background(), "kline.png", "image/png", png)
+	ticket, err := c.PrepareMaterial(context.Background(), "kline.png", "image/png", png)
 	if err != nil {
-		t.Fatalf("MaterialPrepare() error = %v", err)
+		t.Fatalf("PrepareMaterial() error = %v", err)
 	}
 	if ticket.UploadID != "up-1" {
 		t.Fatalf("ticket = %+v", ticket)
@@ -61,9 +61,9 @@ func TestUploadMaterialChain(t *testing.T) {
 		t.Fatalf("prepare body = %+v", prepareBody)
 	}
 
-	etag, err := c.MaterialPut(context.Background(), ticket.PresignedURL, "image/png", png)
+	etag, err := c.PutMaterial(context.Background(), ticket.PresignedURL, "image/png", png)
 	if err != nil {
-		t.Fatalf("MaterialPut() error = %v", err)
+		t.Fatalf("PutMaterial() error = %v", err)
 	}
 	if etag != wantMD5 {
 		t.Fatalf("etag = %q, want %q", etag, wantMD5)
@@ -75,9 +75,9 @@ func TestUploadMaterialChain(t *testing.T) {
 		t.Fatal("PUT 上传的二进制不一致")
 	}
 
-	img, err := c.MaterialComplete(context.Background(), ticket.UploadID, etag)
+	img, err := c.CompleteMaterial(context.Background(), ticket.UploadID, etag)
 	if err != nil {
-		t.Fatalf("MaterialComplete() error = %v", err)
+		t.Fatalf("CompleteMaterial() error = %v", err)
 	}
 	if img.ImageID != "img-1" || img.URL != "qqbot-media://image/v1/abc" || img.TTL != 7776000 {
 		t.Fatalf("image = %+v", img)
@@ -106,17 +106,17 @@ func TestMaterialValidationAndListDelete(t *testing.T) {
 	})
 	c := newClient(t, srv, token.NewMemory())
 
-	if _, err := c.MaterialPrepare(context.Background(), "a.exe", "image/png", []byte("x")); err == nil {
+	if _, err := c.PrepareMaterial(context.Background(), "a.exe", "image/png", []byte("x")); err == nil {
 		t.Fatal("不支持的扩展名应该报错")
 	}
-	if _, err := c.MaterialPrepare(context.Background(), "a.png", "image/jpeg", []byte("x")); err == nil {
+	if _, err := c.PrepareMaterial(context.Background(), "a.png", "image/jpeg", []byte("x")); err == nil {
 		t.Fatal("扩展名与 Content-Type 不一致应该报错")
 	}
 	big := make([]byte, maxMaterialBytes+1)
-	if _, err := c.MaterialPrepare(context.Background(), "a.png", "image/png", big); err == nil {
+	if _, err := c.PrepareMaterial(context.Background(), "a.png", "image/png", big); err == nil {
 		t.Fatal("超过 10MB 应该报错")
 	}
-	if _, err := c.MaterialPrepare(context.Background(), "a.png", "image/png", nil); err == nil {
+	if _, err := c.PrepareMaterial(context.Background(), "a.png", "image/png", nil); err == nil {
 		t.Fatal("空数据应该报错")
 	}
 

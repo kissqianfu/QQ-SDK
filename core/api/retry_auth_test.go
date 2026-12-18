@@ -30,7 +30,7 @@ func TestPost5xxNotRetriedByDefault(t *testing.T) {
 	c := newClient(t, srv, token.NewMemory())
 
 	_, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").ReplyTo("msg-1", 1))
+		send.NewText("hi").ReplyTo("msg-1", 1))
 	if err == nil {
 		t.Fatal("Send() error = nil, want error")
 	}
@@ -66,7 +66,7 @@ func TestPost5xxRetriedWhenOptedIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").ReplyTo("msg-1", 1)); err != nil {
+		send.NewText("hi").ReplyTo("msg-1", 1)); err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
 	if got := atomic.LoadInt32(&attempts); got != 3 {
@@ -108,7 +108,7 @@ func TestUnauthorizedRetriesEvenWithSingleAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").ReplyTo("msg-1", 1)); err != nil {
+		send.NewText("hi").ReplyTo("msg-1", 1)); err != nil {
 		t.Fatalf("Send() error = %v（401 换票不应受 MaxAttempts 限制）", err)
 	}
 	if got := atomic.LoadInt32(&msgCalls); got != 2 {
@@ -130,7 +130,7 @@ func TestPost429NotRetriedByDefault(t *testing.T) {
 	})
 	c := newClient(t, srv, token.NewMemory())
 	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").ReplyTo("msg-1", 1)); err == nil {
+		send.NewText("hi").ReplyTo("msg-1", 1)); err == nil {
 		t.Fatal("429 应返回错误")
 	}
 	if got := atomic.LoadInt32(&attempts); got != 1 {
@@ -155,7 +155,7 @@ func TestPost429RetriedWhenNonIdempotentEnabled(t *testing.T) {
 	})
 	c := newClientWithRetryNonIdem(t, srv)
 	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").ReplyTo("msg-1", 1)); err != nil {
+		send.NewText("hi").ReplyTo("msg-1", 1)); err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
 	if got := atomic.LoadInt32(&attempts); got != 2 {
@@ -187,7 +187,7 @@ func TestUnauthorizedRefreshesTokenOnce(t *testing.T) {
 	})
 	c := newClient(t, srv, token.NewMemory())
 	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").ReplyTo("msg-1", 1)); err != nil {
+		send.NewText("hi").ReplyTo("msg-1", 1)); err != nil {
 		t.Fatalf("Send() error = %v（401 后应换 token 重试一次）", err)
 	}
 	if got := atomic.LoadInt32(&tokenCalls); got != 2 {
@@ -215,7 +215,7 @@ func TestUnauthorizedWithoutDeleterReturnsError(t *testing.T) {
 	// fakeStore 只实现 Store（不实现 Deleter）→ 不能失效缓存，直接返回 401 错误。
 	c := newClient(t, srv, &fakeStore{tok: "tok"})
 	_, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").ReplyTo("msg-1", 1))
+		send.NewText("hi").ReplyTo("msg-1", 1))
 	if err == nil {
 		t.Fatal("Send() error = nil, want 401 error")
 	}
@@ -246,7 +246,7 @@ func TestReauthDeleteFailureDoesNotResend(t *testing.T) {
 	})
 	c := newClient(t, srv, &failDeleteStore{token.NewMemory()})
 	_, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").ReplyTo("msg-1", 1))
+		send.NewText("hi").ReplyTo("msg-1", 1))
 	if err == nil {
 		t.Fatal("Send() error = nil, want 401 error")
 	}

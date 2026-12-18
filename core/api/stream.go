@@ -111,9 +111,6 @@ func (c *Client) StartStream(ctx context.Context, target Target, content string,
 		return nil, err
 	}
 	delivered = true
-	if active {
-		c.quota.noteSent(target.Scene, target.ID)
-	}
 	return s, nil
 }
 
@@ -125,10 +122,8 @@ func (s *StreamReply) AppendDelta(ctx context.Context, delta string) (*StreamFra
 
 // ReplaceFull 以全量模式替换正文：full 必须以已下发内容为前缀
 // （平台 40007：已下发内容前缀不可修改，本地先校验）。
+// 前缀校验在 frameBody 的 s.mu 内进行，避免与 applyFrame 的写入竞态。
 func (s *StreamReply) ReplaceFull(ctx context.Context, full string) (*StreamFrame, error) {
-	if s.sent.Len() > 0 && !strings.HasPrefix(full, s.sent.String()) {
-		return nil, fmt.Errorf("api: 流式内容与已下发前缀不一致（平台 40007：已下发内容前缀不可修改）")
-	}
 	return s.frame(ctx, streamStateGenerating, streamModeReplace, full)
 }
 
@@ -145,7 +140,7 @@ func (s *StreamReply) ID() string {
 }
 
 // frame 发送一帧并推进句柄状态：sendMu 串行化帧，s.mu 只用于读写状态，
-// 网络请求在所有锁之外，慢请求不会卡住 ID()/Done()。
+// 网络请求在所有锁之外，慢请求不会卡住 ID() 的读取。
 func (s *StreamReply) frame(ctx context.Context, state int, mode, content string) (*StreamFrame, error) {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
@@ -173,11 +168,16 @@ func (s *StreamReply) frame(ctx context.Context, state int, mode, content string
 }
 
 // frameBody 组这一帧的请求体并取出当前 index（持锁极短，纯内存）。
+// 全量替换的前缀校验也放在锁内：sent 由 applyFrame 在 s.mu 下写入，
+// 在锁外读会与并发帧构成数据竞争（strings.Builder 非并发安全）。
 func (s *StreamReply) frameBody(state int, mode, content string) (map[string]any, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.done {
 		return nil, 0, errors.New("api: 流式消息已结束")
+	}
+	if mode == streamModeReplace && s.sent.Len() > 0 && !strings.HasPrefix(content, s.sent.String()) {
+		return nil, 0, errors.New("api: 流式内容与已下发前缀不一致（平台 40007：已下发内容前缀不可修改）")
 	}
 	body := map[string]any{
 		"input_mode":   mode,

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestGroupInfo(t *testing.T) {
+func TestGetGroupInfo(t *testing.T) {
 	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v2/groups/G1/info" {
 			http.NotFound(w, r)
@@ -18,9 +18,9 @@ func TestGroupInfo(t *testing.T) {
 	})
 	c := newClient(t, srv, seededToken(t))
 
-	info, err := c.GroupInfo(context.Background(), "G1")
+	info, err := c.GetGroupInfo(context.Background(), "G1")
 	if err != nil {
-		t.Fatalf("GroupInfo() error = %v", err)
+		t.Fatalf("GetGroupInfo() error = %v", err)
 	}
 	if info.GroupName != "读书分享会" || info.GroupMemberNum != 256 ||
 		len(info.GroupTags) != 2 || info.GroupClassText != "文化" {
@@ -31,7 +31,7 @@ func TestGroupInfo(t *testing.T) {
 	}
 }
 
-func TestGroupBotState(t *testing.T) {
+func TestGetGroupBotState(t *testing.T) {
 	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v2/groups/G1/bot_state" {
 			http.NotFound(w, r)
@@ -41,9 +41,9 @@ func TestGroupBotState(t *testing.T) {
 	})
 	c := newClient(t, srv, seededToken(t))
 
-	st, err := c.GroupBotState(context.Background(), "G1")
+	st, err := c.GetGroupBotState(context.Background(), "G1")
 	if err != nil {
-		t.Fatalf("GroupBotState() error = %v", err)
+		t.Fatalf("GetGroupBotState() error = %v", err)
 	}
 	if st.MemberOpenID != "B1" || st.RecvMsgSetting != "only_mention" || st.MemberRole != "admin" {
 		t.Fatalf("state = %+v", st)
@@ -57,7 +57,7 @@ func TestGroupBotState(t *testing.T) {
 	}
 }
 
-func TestGroupAnnounces(t *testing.T) {
+func TestListGroupAnnounces(t *testing.T) {
 	var gotQuery string
 	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v2/groups/G1/announces" {
@@ -72,9 +72,9 @@ func TestGroupAnnounces(t *testing.T) {
 	})
 	c := newClient(t, srv, seededToken(t))
 
-	list, err := c.GroupAnnounces(context.Background(), "G1", "cur-1", 60)
+	list, err := c.ListGroupAnnounces(context.Background(), "G1", "cur-1", 60)
 	if err != nil {
-		t.Fatalf("GroupAnnounces() error = %v", err)
+		t.Fatalf("ListGroupAnnounces() error = %v", err)
 	}
 	if strings.Contains(gotQuery, "cursor=cur-1") == false || strings.Contains(gotQuery, "limit=50") == false {
 		t.Fatalf("query = %q, want cursor=cur-1&limit=50（limit 截到 50）", gotQuery)
@@ -92,7 +92,7 @@ func TestGroupAnnounces(t *testing.T) {
 	}
 }
 
-func TestGroupAnnouncesAll(t *testing.T) {
+func TestListGroupAnnouncesAll(t *testing.T) {
 	var cursors []string
 	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/groups/G1/announces" {
@@ -112,9 +112,9 @@ func TestGroupAnnouncesAll(t *testing.T) {
 	})
 	c := newClient(t, srv, seededToken(t))
 
-	all, err := c.GroupAnnouncesAll(context.Background(), "G1")
+	all, err := c.ListGroupAnnouncesAll(context.Background(), "G1")
 	if err != nil {
-		t.Fatalf("GroupAnnouncesAll() error = %v", err)
+		t.Fatalf("ListGroupAnnouncesAll() error = %v", err)
 	}
 	if len(all) != 2 || all[0].Content != "a" || all[1].Content != "b" {
 		t.Fatalf("all = %+v", all)
@@ -124,7 +124,7 @@ func TestGroupAnnouncesAll(t *testing.T) {
 	}
 }
 
-func TestGroupRestrictSetting(t *testing.T) {
+func TestGetGroupRestrictSetting(t *testing.T) {
 	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v2/groups/G1/restrict_chat_setting" {
 			http.NotFound(w, r)
@@ -141,9 +141,9 @@ func TestGroupRestrictSetting(t *testing.T) {
 	})
 	c := newClient(t, srv, seededToken(t))
 
-	rs, err := c.GroupRestrictSetting(context.Background(), "G1")
+	rs, err := c.GetGroupRestrictSetting(context.Background(), "G1")
 	if err != nil {
-		t.Fatalf("GroupRestrictSetting() error = %v", err)
+		t.Fatalf("GetGroupRestrictSetting() error = %v", err)
 	}
 	if rs.GlobalRule == nil || rs.GlobalRule.Mode != "schedule" {
 		t.Fatalf("global_rule = %+v", rs.GlobalRule)
@@ -162,16 +162,16 @@ func TestGroupRestrictSetting(t *testing.T) {
 
 func TestGroupEmptyOpenID(t *testing.T) {
 	c := newClient(t, testServer(t, func(w http.ResponseWriter, _ *http.Request) {}), seededToken(t))
-	if _, err := c.GroupInfo(context.Background(), ""); err == nil {
-		t.Fatal("GroupInfo(\"\") error = nil, want 校验错误")
+	if _, err := c.GetGroupInfo(context.Background(), ""); err == nil {
+		t.Fatal("GetGroupInfo(\"\") error = nil, want 校验错误")
 	}
-	if _, err := c.GroupBotState(context.Background(), ""); err == nil {
-		t.Fatal("GroupBotState(\"\") error = nil, want 校验错误")
+	if _, err := c.GetGroupBotState(context.Background(), ""); err == nil {
+		t.Fatal("GetGroupBotState(\"\") error = nil, want 校验错误")
 	}
-	if _, err := c.GroupRestrictSetting(context.Background(), ""); err == nil {
-		t.Fatal("GroupRestrictSetting(\"\") error = nil, want 校验错误")
+	if _, err := c.GetGroupRestrictSetting(context.Background(), ""); err == nil {
+		t.Fatal("GetGroupRestrictSetting(\"\") error = nil, want 校验错误")
 	}
-	if _, err := c.GroupAnnounces(context.Background(), "", "", 0); err == nil {
-		t.Fatal("GroupAnnounces(\"\") error = nil, want 校验错误")
+	if _, err := c.ListGroupAnnounces(context.Background(), "", "", 0); err == nil {
+		t.Fatal("ListGroupAnnounces(\"\") error = nil, want 校验错误")
 	}
 }

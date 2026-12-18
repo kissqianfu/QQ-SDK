@@ -54,7 +54,7 @@ func TestSeqRejectsEmptyAnchorAndNil(t *testing.T) {
 	if _, err := NewMemorySeq().Next(context.Background(), ""); err == nil {
 		t.Fatal("空锚点应报错")
 	}
-	if _, err := Text("x").ReplyToWithSeq(context.Background(), nil, "m1"); err == nil {
+	if _, err := NewText("x").ReplyToWithSeq(context.Background(), nil, "m1"); err == nil {
 		t.Fatal("nil SeqAllocator 应报错")
 	}
 	// ctx 已取消时不取号。
@@ -67,14 +67,14 @@ func TestSeqRejectsEmptyAnchorAndNil(t *testing.T) {
 
 func TestReplyWithSeqHelpers(t *testing.T) {
 	a := NewMemorySeq()
-	msg, err := Text("hi").ReplyToWithSeq(context.Background(), a, "msg-1")
+	msg, err := NewText("hi").ReplyToWithSeq(context.Background(), a, "msg-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if id, seq := msg.Reply(); id != "msg-1" || seq != 1 {
 		t.Fatalf("ReplyToWithSeq = %q/%d", id, seq)
 	}
-	msg2, err := Markdown("hi").ReplyToEventWithSeq(context.Background(), a, "ev-1")
+	msg2, err := NewMarkdown("hi").ReplyToEventWithSeq(context.Background(), a, "ev-1")
 	if err != nil {
 		t.Fatal(err)
 	}

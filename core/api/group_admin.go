@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/kissqianfu/QQ-SDK/core/event"
 )
 
 // 群成员角色（member_role）与入群申请来源（apply_source）取值（来源词表与 event 包共用）。
@@ -19,15 +17,13 @@ const (
 	GroupRoleAdmin  = "admin"
 	GroupRoleOwner  = "owner"
 
-	JoinApplySelf    = event.JoinApplySelf
-	JoinApplyInvited = event.JoinApplyInvited
-	JoinOpApprove    = "approve"
-	JoinOpDecline    = "decline"
-	BlacklistOpAdd   = "add"
-	BlacklistOpDel   = "del"
-	MuteOpAdd        = "add"
-	MuteOpUpdate     = "update"
-	MuteOpDel        = "del"
+	JoinOpApprove  = "approve"
+	JoinOpDecline  = "decline"
+	BlacklistOpAdd = "add"
+	BlacklistOpDel = "del"
+	MuteOpAdd      = "add"
+	MuteOpUpdate   = "update"
+	MuteOpDel      = "del"
 )
 
 // maxMuteDuration 是单次禁言的最长时间（官方：最大 30 天）。
@@ -75,8 +71,8 @@ func (c *Client) ListGroupMembersAll(ctx context.Context, groupOpenID string) ([
 	})
 }
 
-// GroupMemberInfo 查询单个群成员详情（GET .../members/{member_openid}，30 QPM，内邀）。
-func (c *Client) GroupMemberInfo(ctx context.Context, groupOpenID, memberOpenID string) (*GroupMember, error) {
+// GetGroupMemberInfo 查询单个群成员详情（GET .../members/{member_openid}，30 QPM，内邀）。
+func (c *Client) GetGroupMemberInfo(ctx context.Context, groupOpenID, memberOpenID string) (*GroupMember, error) {
 	if groupOpenID == "" || memberOpenID == "" {
 		return nil, fmt.Errorf("api: group_openid/member_openid 不能为空")
 	}
@@ -254,22 +250,22 @@ func validateMuteOp(op MemberMuteOp, i int, now time.Time) error {
 	return nil
 }
 
-// VerifyQA 是入群验证问答的一对问答。
-type VerifyQA struct {
+// JoinVerifyQA 是入群验证问答的一对问答。
+type JoinVerifyQA struct {
 	Question string `json:"question"`
 	Answer   string `json:"answer"`
 }
 
-// VerifyInfo 是入群申请的验证信息。
-type VerifyInfo struct {
+// JoinVerifyInfo 是入群申请的验证信息。
+type JoinVerifyInfo struct {
 	// Method 验证方式（如 qa / none，具体取值以平台下发为准）。
-	Method        string     `json:"method"`
-	VerifyMessage string     `json:"verify_message"`
-	ReviewQAList  []VerifyQA `json:"review_qa_list"`
+	Method        string         `json:"method"`
+	VerifyMessage string         `json:"verify_message"`
+	ReviewQAList  []JoinVerifyQA `json:"review_qa_list"`
 }
 
-// JoinRequest 是一条入群申请（审批接口的 wire DTO，与 event.JoinRequest 分离）。
-type JoinRequest struct {
+// JoinRequestRecord 是一条入群申请（审批接口的 wire DTO，与 event.JoinRequest 分离）。
+type JoinRequestRecord struct {
 	// JoinRequestID 审批接口的必填参数。
 	JoinRequestID string `json:"join_request_id"`
 	RiskTips      string `json:"risk_tips"`
@@ -278,21 +274,21 @@ type JoinRequest struct {
 	Username      string `json:"username"`
 	ApplyAt       string `json:"apply_at"`
 	// ApplySource 申请来源：self_apply（自己申请）/ invited（被邀请）。
-	ApplySource string      `json:"apply_source"`
-	InvitedBy   string      `json:"invited_by"`
-	Bot         bool        `json:"bot"`
-	VerifyInfo  *VerifyInfo `json:"verify_info"`
+	ApplySource string          `json:"apply_source"`
+	InvitedBy   string          `json:"invited_by"`
+	Bot         bool            `json:"bot"`
+	VerifyInfo  *JoinVerifyInfo `json:"verify_info"`
 }
 
 // JoinRequestList 是分页的入群申请列表（单页最多 50）。
 type JoinRequestList struct {
-	List       []JoinRequest `json:"list"`
-	NextCursor string        `json:"next_cursor"`
+	List       []JoinRequestRecord `json:"list"`
+	NextCursor string              `json:"next_cursor"`
 }
 
-// JoinRequestList 拉取入群申请列表（GET .../join_request_list，30 QPM，需管理员）。
+// ListJoinRequests 拉取入群申请列表（GET .../join_request_list，30 QPM，需管理员）。
 // cursor 首次传空；limit 为 0 时用平台默认（20），最大 50。
-func (c *Client) JoinRequestList(ctx context.Context, groupOpenID, cursor string, limit int) (*JoinRequestList, error) {
+func (c *Client) ListJoinRequests(ctx context.Context, groupOpenID, cursor string, limit int) (*JoinRequestList, error) {
 	if groupOpenID == "" {
 		return nil, fmt.Errorf("api: group_openid 不能为空")
 	}
@@ -311,7 +307,7 @@ func (c *Client) JoinRequestList(ctx context.Context, groupOpenID, cursor string
 type JoinApprovalRequest struct {
 	// Op 审批动作：approve / decline。
 	Op string `json:"op"`
-	// JoinRequestID 来自 JoinRequest.JoinRequestID（事件或列表接口）。
+	// JoinRequestID 来自 JoinRequestRecord.JoinRequestID（事件或列表接口）。
 	JoinRequestID string `json:"join_request_id"`
 	// RejectReason 拒绝理由（op=decline 时可选）。
 	RejectReason string `json:"reject_reason,omitempty"`
@@ -319,9 +315,9 @@ type JoinApprovalRequest struct {
 	AddToMemberBlacklist bool `json:"add_to_member_blacklist,omitempty"`
 }
 
-// ApprovalJoinRequest 审批入群申请（POST .../approval_join_request/{member_openid}，
+// ReviewJoinRequest 审批入群申请（POST .../approval_join_request/{member_openid}，
 // 60 QPM，需管理员）。
-func (c *Client) ApprovalJoinRequest(ctx context.Context, groupOpenID, memberOpenID string, req JoinApprovalRequest) error {
+func (c *Client) ReviewJoinRequest(ctx context.Context, groupOpenID, memberOpenID string, req JoinApprovalRequest) error {
 	if groupOpenID == "" || memberOpenID == "" {
 		return fmt.Errorf("api: group_openid/member_openid 不能为空")
 	}

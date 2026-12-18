@@ -16,8 +16,8 @@ type UserInfo struct {
 	UnionOpenID string `json:"union_openid"`
 }
 
-// UserInfo 获取指定 openid 的用户基本信息。
-func (c *Client) UserInfo(ctx context.Context, userOpenID string) (*UserInfo, error) {
+// GetUserInfo 获取指定 openid 的用户基本信息。
+func (c *Client) GetUserInfo(ctx context.Context, userOpenID string) (*UserInfo, error) {
 	if userOpenID == "" {
 		return nil, fmt.Errorf("api: user_openid 不能为空")
 	}

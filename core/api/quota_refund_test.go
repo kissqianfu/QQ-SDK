@@ -41,7 +41,7 @@ func TestQuotaRefundOnFailedSend(t *testing.T) {
 	}
 	beforeGroup := c.quota.group.tokens
 	_, err = c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").Seq(1))
+		send.NewText("hi").Seq(1))
 	if err == nil {
 		t.Fatal("平台 400 应返回错误")
 	}
@@ -85,7 +85,7 @@ func TestQuotaNotRefundedAfterPlatformAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").Seq(1)); err == nil {
+		send.NewText("hi").Seq(1)); err == nil {
 		t.Fatal("非法响应体应返回解析错误")
 	}
 	if c.quota.group.tokens != 1 {
@@ -120,7 +120,7 @@ func TestSendMissingMessageIDDoesNotCountDaily(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
-		send.Text("hi").Seq(1))
+		send.NewText("hi").Seq(1))
 	if err == nil || !strings.Contains(err.Error(), "message_id") {
 		t.Fatalf("Send() error = %v, want 缺 message_id 错误", err)
 	}
