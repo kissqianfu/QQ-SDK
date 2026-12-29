@@ -20,7 +20,7 @@ func TestRetryConfigDisabled(t *testing.T) {
 			writeJSON(w, 200, `{"access_token":"tok","expires_in":7200}`)
 		default:
 			atomic.AddInt32(&attempts, 1)
-			writeJSON(w, 429, `{"err_code":40034100,"message":"rate limited"}`)
+			writeJSON(w, 503, `{"err_code":50015001,"message":"boom"}`)
 		}
 	})
 	c, err := New(Config{
@@ -35,7 +35,7 @@ func TestRetryConfigDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := c.Me(context.Background()); err == nil {
-		t.Fatal("429 应返回错误")
+		t.Fatal("服务端错误应返回错误")
 	}
 	if got := atomic.LoadInt32(&attempts); got != 1 {
 		t.Fatalf("MaxAttempts<0 时应只尝试 1 次，实际 %d", got)
@@ -51,7 +51,7 @@ func TestRetryConfigBaseAndMaxRetryAfter(t *testing.T) {
 			writeJSON(w, 200, `{"access_token":"tok","expires_in":7200}`)
 		case "/users/@me":
 			if atomic.AddInt32(&attempts, 1) < 3 {
-				writeJSON(w, 500, `{"err_code":500,"message":"boom"}`)
+				writeJSON(w, 500, `{"err_code":50015001,"message":"boom"}`)
 				return
 			}
 			writeJSON(w, 200, `{"id":"bot","username":"b"}`)
@@ -93,7 +93,7 @@ func TestRetryAfterCappedByConfig(t *testing.T) {
 		case "/users/@me":
 			if atomic.AddInt32(&attempts, 1) == 1 {
 				w.Header().Set("Retry-After", "120")
-				writeJSON(w, 429, `{"err_code":40034100,"message":"rate limited"}`)
+				writeJSON(w, 503, `{"err_code":50015001,"message":"boom"}`)
 				return
 			}
 			writeJSON(w, 200, `{"id":"bot","username":"b"}`)

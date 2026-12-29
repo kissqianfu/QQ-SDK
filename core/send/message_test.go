@@ -193,3 +193,46 @@ func TestKeyboardAndTemplateMutuallyExclusive(t *testing.T) {
 		t.Fatalf("Validate(keyboard template) error = %v", err)
 	}
 }
+
+func TestSuggestPromptsValidation(t *testing.T) {
+	if err := NewText("hi").Suggest("继续展开讲讲").Validate(); err != nil {
+		t.Fatalf("文本消息 + 自动建议 Validate() error = %v", err)
+	}
+	if err := NewMarkdown("hi").Suggest("一", "二", "三").Validate(); err != nil {
+		t.Fatalf("Markdown + 3 条自动建议 Validate() error = %v", err)
+	}
+	if err := ValidateSuggestPrompts(nil); err != nil {
+		t.Fatalf("空建议切片应合法: %v", err)
+	}
+	// 每条 20 字通过，21 字拒绝；空白与超 3 条拒绝。
+	if err := NewText("hi").Suggest(strings.Repeat("字", 20)).Validate(); err != nil {
+		t.Fatalf("20 字边界应通过: %v", err)
+	}
+	if err := NewText("hi").Suggest(strings.Repeat("字", 21)).Validate(); err == nil {
+		t.Fatal("21 字自动建议应被拒绝")
+	}
+	if err := NewText("hi").Suggest("a", "b", "c", "d").Validate(); err == nil {
+		t.Fatal("4 条自动建议应被拒绝")
+	}
+	if err := NewText("hi").Suggest("a", "   ").Validate(); err == nil {
+		t.Fatal("空白自动建议应被拒绝")
+	}
+	// 仅文本 / Markdown 支持自动建议。
+	if err := NewMedia("file-info").Suggest("继续").Validate(); err == nil {
+		t.Fatal("富媒体消息不应支持 suggest_prompt")
+	}
+	card := Card{Title: "t", Description: "d", URL: "https://a.example/x", PicURL: "https://a.example/p.png"}
+	if err := NewCard(card).Suggest("继续").Validate(); err == nil {
+		t.Fatal("图文卡片不应支持 suggest_prompt")
+	}
+	// Getter 返回副本，不暴露内部切片。
+	m := NewText("hi").Suggest("a")
+	got := m.SuggestPrompts()
+	if len(got) != 1 || got[0] != "a" {
+		t.Fatalf("SuggestPrompts() = %v, want [a]", got)
+	}
+	got[0] = "changed"
+	if m.SuggestPrompts()[0] != "a" {
+		t.Fatal("SuggestPrompts() 返回了内部切片")
+	}
+}

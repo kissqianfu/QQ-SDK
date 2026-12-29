@@ -39,7 +39,7 @@ type Config struct {
 	// Sleep 可注入时钟（测试用）；nil 用真实时间。
 	Sleep func(time.Duration)
 
-	// RetryNonIdempotent 为 true 时非幂等请求（POST）遇到 5xx 也重试（默认不重试）。
+	// RetryNonIdempotent 为 true 时非幂等请求（POST）遇到可重试服务端错误（5xx）也重试（默认不重试）。
 	RetryNonIdempotent bool
 
 	// Retry 控制 REST 重试；nil = 默认（3 次尝试、100ms 基退避、Retry-After 上限 30s）。

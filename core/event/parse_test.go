@@ -285,8 +285,7 @@ func TestParseNewEventTypes(t *testing.T) {
 	}{
 		{"FRIEND_ADD", SceneC2C},
 		{"FRIEND_DEL", SceneC2C},
-		{"GROUP_MSG_RECEIVE", SceneGroup},
-		{"GROUP_MSG_REJECT", SceneGroup},
+		{"GROUP_BOT_RECV_SCOPE_CHANGE", SceneGroup},
 		{"SUBSCRIBE_MESSAGE_STATUS", SceneC2C},
 		{"GROUP_JOIN_REQUEST", SceneGroup},
 	}

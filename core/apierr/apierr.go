@@ -37,6 +37,12 @@ const (
 	codeAuth304036   = 304036
 	codeAuth40034105 = 40034105
 	codeAuth40034127 = 40034127
+	// codeTokenInvalid 是 AccessToken 无效/过期（官方 2026-12-18 重试策略：换票后重试）。
+	codeTokenInvalid = 40011027
+
+	// 服务端内部错误码区间（官方唯一允许自动重试的业务错误码段）。
+	codeServerErrorMin = 50000000
+	codeServerErrorMax = 59999999
 
 	// 被动回复锚点被拒组（IsAnchorRejected；不含 codeDuplicate=已成功）。
 	codeAnchor40034024 = 40034024
@@ -86,10 +92,34 @@ func (e *APIError) IsAuth() bool {
 	case codeAuth11241, codeAuth11242, codeAuth11243, codeAuth11251, codeAuth11252, codeAuth11253, codeAuth11254,
 		codeAuth11261, codeAuth11262, codeAuth11263, codeAuth11264, codeAuth11265,
 		codeAuth11273, codeAuth11274, codeAuth11275, codeAuth11281, codeAuth11282,
-		codeAuth304004, codeAuth304036, codeAuth40034105, codeAuth40034127:
+		codeAuth304004, codeAuth304036, codeAuth40034105, codeAuth40034127, codeTokenInvalid:
 		return true
 	}
 	return false
+}
+
+// IsTokenInvalid 表示 AccessToken 无效或过期（40011027），应刷新凭证后再重试。
+func (e *APIError) IsTokenInvalid() bool { return e.Code == codeTokenInvalid }
+
+// IsServerError 表示平台服务端内部错误（50000000~59999999），可按退避重试。
+func (e *APIError) IsServerError() bool {
+	return e.Code >= codeServerErrorMin && e.Code <= codeServerErrorMax
+}
+
+// IsRelationInvalid 表示关系链已失效（2026-12-18 官方重点错误场景）：
+// 资源不存在（40011028）、无好友关系（40054004）、机器人非群成员（40034101）、Query 参数 user_id 无效（40011036）。
+// 宿主应清理本地关系缓存并停止向该对象发送，不能通过重试恢复。
+func (e *APIError) IsRelationInvalid() bool {
+	switch e.Code {
+	case 40011028, 40054004, 40034101, 40011036:
+		return true
+	}
+	return false
+}
+
+// IsDailyLimitExceeded 表示主动消息达到单用户/单群每日 1000 条上限（40034145 / 40034146）。
+func (e *APIError) IsDailyLimitExceeded() bool {
+	return e.Code == 40034145 || e.Code == 40034146
 }
 
 // IsAnchorRejected 表示被动回复锚点被平台明确拒绝且消息未送达，可换下一个锚点重发。

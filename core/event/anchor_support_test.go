@@ -32,13 +32,23 @@ func TestParseFriendAddSetsEventID(t *testing.T) {
 	}
 }
 
-func TestParseGroupMsgReceiveKeepsEventID(t *testing.T) {
-	raw := `{"id":"EV-G-1","op":0,"t":"GROUP_MSG_RECEIVE","d":{"group_openid":"g1","member_openid":"m1"}}`
+func TestParseGroupBotRecvScopeChangeKeepsEventID(t *testing.T) {
+	raw := `{"id":"EV-G-1","op":0,"t":"GROUP_BOT_RECV_SCOPE_CHANGE","d":{
+		"group_openid":"g1","bot_openid":"b1","op_member_openid":"m1",
+		"recv_msg_setting":"all","previous_recv_msg_setting":"only_mention"}}`
 	ev, err := Parse([]byte(raw))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
 	if ev.EventID != "EV-G-1" || ev.Scene != SceneGroup || ev.TargetID != "g1" {
 		t.Fatalf("event = %+v", ev)
+	}
+	if ev.GroupBotChange == nil || ev.GroupBotChange.RecvMsgSetting != "all" ||
+		ev.GroupBotChange.PreviousRecvMsgSetting != "only_mention" {
+		t.Fatalf("GroupBotChange = %+v", ev.GroupBotChange)
+	}
+	anchors := ev.ReplyAnchors()
+	if len(anchors) != 1 || anchors[0] != (Anchor{AnchorEventID, "EV-G-1"}) {
+		t.Fatalf("ReplyAnchors = %v, want event_id 锚点", anchors)
 	}
 }

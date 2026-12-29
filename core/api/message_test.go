@@ -171,3 +171,65 @@ func TestInputNotify(t *testing.T) {
 		t.Fatal("InputNotify(61s) error = nil, want error")
 	}
 }
+
+func TestSendSuggestPrompt(t *testing.T) {
+	var gotBody map[string]any
+	var gotPath string
+	calls := 0
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app/getAppAccessToken":
+			writeJSON(w, 200, `{"access_token":"tok","expires_in":7200}`)
+		default:
+			calls++
+			gotPath = r.URL.Path
+			gotBody = nil
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			writeJSON(w, 200, `{"id":"m1","timestamp":"2026-07-21T10:30:00+08:00"}`)
+		}
+	})
+	c := newClient(t, srv, token.NewMemory())
+
+	msg := send.NewText("hi").Suggest("继续展开讲讲", "换个说法")
+	if _, err := c.Send(context.Background(), Target{Scene: event.SceneC2C, ID: "u1"}, msg); err != nil {
+		t.Fatalf("Send(C2C text) error = %v", err)
+	}
+	if gotPath != "/v2/users/u1/messages" {
+		t.Fatalf("path = %q", gotPath)
+	}
+	prompts, ok := gotBody["suggest_prompt"].([]any)
+	if !ok || len(prompts) != 2 {
+		t.Fatalf("suggest_prompt = %#v", gotBody["suggest_prompt"])
+	}
+	first, _ := prompts[0].(map[string]any)
+	if first["text"] != "继续展开讲讲" {
+		t.Fatalf("suggest_prompt[0] = %#v", prompts[0])
+	}
+
+	// Markdown 同样携带 suggest_prompt。
+	if _, err := c.Send(context.Background(), Target{Scene: event.SceneC2C, ID: "u1"},
+		send.NewMarkdown("**hi**").Suggest("查看详情")); err != nil {
+		t.Fatalf("Send(C2C markdown) error = %v", err)
+	}
+	if prompts, ok := gotBody["suggest_prompt"].([]any); !ok || len(prompts) != 1 {
+		t.Fatalf("markdown suggest_prompt = %#v", gotBody["suggest_prompt"])
+	}
+
+	// 无建议时不带该字段。
+	if _, err := c.Send(context.Background(), Target{Scene: event.SceneC2C, ID: "u1"}, send.NewText("hi")); err != nil {
+		t.Fatalf("Send(no suggest) error = %v", err)
+	}
+	if _, has := gotBody["suggest_prompt"]; has {
+		t.Fatal("未设置自动建议时不应下发 suggest_prompt")
+	}
+
+	// 群聊本地拒绝，不发请求。
+	before := calls
+	if _, err := c.Send(context.Background(), Target{Scene: event.SceneGroup, ID: "g1"},
+		send.NewText("hi").Suggest("继续")); err == nil {
+		t.Fatal("群聊 + suggest_prompt 应被本地拒绝")
+	}
+	if calls != before {
+		t.Fatalf("群聊非法请求仍触发了 %d 次网络调用", calls-before)
+	}
+}

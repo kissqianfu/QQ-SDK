@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kissqianfu/QQ-SDK/core/event"
+	"github.com/kissqianfu/QQ-SDK/core/send"
 )
 
 // 流式消息内容类型（POST /v2/users/{id}/stream_messages 的 content_type）。
@@ -19,10 +20,12 @@ const (
 )
 
 const (
-	streamStateGenerating = 1  // input_state：生成中
-	streamStateDone       = 10 // input_state：生成结束
-	streamModeAppend      = "append"
-	streamModeReplace     = "replace"
+	streamStateGenerating        = 1  // input_state：生成中
+	streamStateDone              = 10 // input_state：生成结束
+	streamStateSuggestGenerating = 11 // input_state：自动建议生成中
+	streamStateCompleted         = 20 // input_state：消息发送完成（带 suggest_prompt 时替代 10）
+	streamModeAppend             = "append"
+	streamModeReplace            = "replace"
 )
 
 // StreamConfig 是开启流式消息的参数。
@@ -36,6 +39,9 @@ type StreamConfig struct {
 	MsgSeq int
 	// IsWakeup 为召回消息：平台不校验 msg_id/event_id 有效期。
 	IsWakeup bool
+	// SuggestPrompts 是完成后展示的自动建议（最多 3 条、每条 ≤20 字）。
+	// 非空时 Finish 发送 input_state=20 并携带建议（官方要求带建议时不能发状态 10）。
+	SuggestPrompts []string
 }
 
 // StreamFrame 是一帧的响应。
@@ -82,8 +88,12 @@ func (c *Client) StartStream(ctx context.Context, target Target, content string,
 	if ct != StreamText && ct != StreamMarkdown {
 		return nil, fmt.Errorf("api: 未知流式内容类型 %q", ct)
 	}
-	// 归一化结果写回 cfg。
+	if err := send.ValidateSuggestPrompts(cfg.SuggestPrompts); err != nil {
+		return nil, fmt.Errorf("api: %w", err)
+	}
+	// 归一化结果写回 cfg；复制建议切片，避免调用方后续改动影响进行中的流。
 	cfg.ContentType = ct
+	cfg.SuggestPrompts = append([]string(nil), cfg.SuggestPrompts...)
 	if cfg.MsgSeq == 0 {
 		cfg.MsgSeq = 1
 	}
@@ -107,7 +117,7 @@ func (c *Client) StartStream(ctx context.Context, target Target, content string,
 		}()
 	}
 	s := &StreamReply{c: c, userID: target.ID, cfg: cfg}
-	if _, err := s.frame(ctx, streamStateGenerating, streamModeAppend, content); err != nil {
+	if _, err := s.frame(ctx, streamStateGenerating, streamModeAppend, content, nil); err != nil {
 		return nil, err
 	}
 	delivered = true
@@ -117,19 +127,40 @@ func (c *Client) StartStream(ctx context.Context, target Target, content string,
 // AppendDelta 以增量模式追加一段内容（content_raw 拼接到平台侧 Pending）。
 // LLM 的 delta 直接喂进来即可。
 func (s *StreamReply) AppendDelta(ctx context.Context, delta string) (*StreamFrame, error) {
-	return s.frame(ctx, streamStateGenerating, streamModeAppend, delta)
+	return s.frame(ctx, streamStateGenerating, streamModeAppend, delta, nil)
 }
 
 // ReplaceFull 以全量模式替换正文：full 必须以已下发内容为前缀
 // （平台 40007：已下发内容前缀不可修改，本地先校验）。
 // 前缀校验在 frameBody 的 s.mu 内进行，避免与 applyFrame 的写入竞态。
 func (s *StreamReply) ReplaceFull(ctx context.Context, full string) (*StreamFrame, error) {
-	return s.frame(ctx, streamStateGenerating, streamModeReplace, full)
+	return s.frame(ctx, streamStateGenerating, streamModeReplace, full, nil)
 }
 
-// Finish 结束流式（input_state=10）。结束后的句柄不可再用（幂等安全：返回已结束错误）。
+// SuggestGenerating 发送 input_state=11（自动建议生成中）占位帧，随后应调用 FinishWithSuggest。
+func (s *StreamReply) SuggestGenerating(ctx context.Context) (*StreamFrame, error) {
+	return s.frame(ctx, streamStateSuggestGenerating, streamModeAppend, "", nil)
+}
+
+// Finish 结束流式：未配置 SuggestPrompts 时发 input_state=10；
+// 配置了 SuggestPrompts 时发 input_state=20 并携带建议（官方要求带建议时不能发状态 10）。
+// 结束后的句柄不可再用（幂等安全：返回已结束错误）。
 func (s *StreamReply) Finish(ctx context.Context) (*StreamFrame, error) {
-	return s.frame(ctx, streamStateDone, streamModeAppend, "")
+	if len(s.cfg.SuggestPrompts) > 0 {
+		return s.frame(ctx, streamStateCompleted, streamModeAppend, "", s.cfg.SuggestPrompts)
+	}
+	return s.frame(ctx, streamStateDone, streamModeAppend, "", nil)
+}
+
+// FinishWithSuggest 以 input_state=20 结束流式并携带自动建议（最多 3 条、每条 ≤20 字）。
+func (s *StreamReply) FinishWithSuggest(ctx context.Context, prompts ...string) (*StreamFrame, error) {
+	if len(prompts) == 0 {
+		return nil, errors.New("api: FinishWithSuggest 需要至少 1 条自动建议")
+	}
+	if err := send.ValidateSuggestPrompts(prompts); err != nil {
+		return nil, fmt.Errorf("api: %w", err)
+	}
+	return s.frame(ctx, streamStateCompleted, streamModeAppend, "", prompts)
 }
 
 // ID 返回 stream_msg_id（首片发出后可用）。
@@ -141,11 +172,11 @@ func (s *StreamReply) ID() string {
 
 // frame 发送一帧并推进句柄状态：sendMu 串行化帧，s.mu 只用于读写状态，
 // 网络请求在所有锁之外，慢请求不会卡住 ID() 的读取。
-func (s *StreamReply) frame(ctx context.Context, state int, mode, content string) (*StreamFrame, error) {
+func (s *StreamReply) frame(ctx context.Context, state int, mode, content string, prompts []string) (*StreamFrame, error) {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
 
-	body, index, err := s.frameBody(state, mode, content)
+	body, index, err := s.frameBody(state, mode, content, prompts)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +201,7 @@ func (s *StreamReply) frame(ctx context.Context, state int, mode, content string
 // frameBody 组这一帧的请求体并取出当前 index（持锁极短，纯内存）。
 // 全量替换的前缀校验也放在锁内：sent 由 applyFrame 在 s.mu 下写入，
 // 在锁外读会与并发帧构成数据竞争（strings.Builder 非并发安全）。
-func (s *StreamReply) frameBody(state int, mode, content string) (map[string]any, int, error) {
+func (s *StreamReply) frameBody(state int, mode, content string, prompts []string) (map[string]any, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.done {
@@ -178,6 +209,12 @@ func (s *StreamReply) frameBody(state int, mode, content string) (map[string]any
 	}
 	if mode == streamModeReplace && s.sent.Len() > 0 && !strings.HasPrefix(content, s.sent.String()) {
 		return nil, 0, errors.New("api: 流式内容与已下发前缀不一致（平台 40007：已下发内容前缀不可修改）")
+	}
+	if len(prompts) > 0 && state != streamStateCompleted {
+		return nil, 0, errors.New("api: suggest_prompt 只能在 input_state=20 的帧中携带")
+	}
+	if state == streamStateCompleted && len(prompts) == 0 {
+		return nil, 0, errors.New("api: input_state=20 需要携带至少 1 条自动建议")
 	}
 	body := map[string]any{
 		"input_mode":   mode,
@@ -200,6 +237,9 @@ func (s *StreamReply) frameBody(state int, mode, content string) (map[string]any
 	if s.cfg.IsWakeup {
 		body["is_wakeup"] = true
 	}
+	if len(prompts) > 0 {
+		body["suggest_prompt"] = suggestPromptPayload(prompts)
+	}
 	return body, s.index, nil
 }
 
@@ -216,7 +256,7 @@ func (s *StreamReply) applyFrame(res *Result, state int, mode, content string) *
 	case streamModeAppend:
 		s.sent.WriteString(content)
 	}
-	s.done = state == streamStateDone
+	s.done = state == streamStateDone || state == streamStateCompleted
 	remain := 0
 	if res.RemainMsgLen != nil {
 		remain = *res.RemainMsgLen

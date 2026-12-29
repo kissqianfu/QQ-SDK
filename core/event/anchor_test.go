@@ -12,13 +12,17 @@ func TestIsMessageTypeAndEventIDReplySupport(t *testing.T) {
 			t.Fatalf("%s 应判为消息事件", typ)
 		}
 	}
-	for _, typ := range []Type{InteractionCreate, GroupAddRobot, GroupMsgReceive, C2CMsgReceive, FriendAdd} {
+	for _, typ := range []Type{InteractionCreate, GroupAddRobot, GroupBotRecvScopeChange, C2CMsgReceive, FriendAdd} {
 		if !SupportsEventIDReply(typ) {
 			t.Fatalf("%s 应支持 event_id 回复", typ)
 		}
 		if IsMessageType(typ) {
 			t.Fatalf("%s 不应判为消息事件", typ)
 		}
+	}
+	// 2026-12-18 起 GROUP_MSG_RECEIVE 已下线，群聊 event_id 锚点改由 GROUP_BOT_RECV_SCOPE_CHANGE 承担。
+	if SupportsEventIDReply(Type("GROUP_MSG_RECEIVE")) || SupportsEventIDReply(Type("GROUP_MSG_REJECT")) {
+		t.Fatal("已下线的群消息接收开关事件不应再宣称支持 event_id 回复")
 	}
 	if SupportsEventIDReply(GroupMessageCreate) {
 		t.Fatal("普通群消息不支持 event_id 回复")
@@ -56,7 +60,7 @@ func TestReplyAnchorsPerEventType(t *testing.T) {
 	}
 
 	// 其它支持 event_id 的事件。
-	for _, typ := range []Type{C2CMsgReceive, GroupMsgReceive, GroupAddRobot, FriendAdd} {
+	for _, typ := range []Type{C2CMsgReceive, GroupBotRecvScopeChange, GroupAddRobot, FriendAdd} {
 		ev := &Event{Type: typ, EventID: "EV3"}
 		got := ev.ReplyAnchors()
 		if len(got) != 1 || got[0] != (Anchor{AnchorEventID, "EV3"}) {

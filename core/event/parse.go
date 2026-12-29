@@ -157,7 +157,7 @@ func fillInteraction(ev *Event, d dispatchData, envID string) {
 func resolveSender(d dispatchData, ev *Event) Sender {
 	sender := d.Author.sender(ev.Scene)
 	switch ev.Type {
-	case GroupAddRobot, GroupDelRobot, GroupMsgReject,
+	case GroupAddRobot, GroupDelRobot,
 		GroupBotProactiveMsgChange, GroupBotRecvScopeChange, GroupMemberRoleChange, GroupBotPermissionChange:
 		// 这些事件体只有 op_member_openid（操作成员），author 缺失。
 		if id := d.OpMemberOpenID; id != "" {
@@ -208,7 +208,7 @@ type dispatchData struct {
 	// 绑定三方应用时有效；2026-11-16 起新增）。
 	UnionGroupOpenID string          `json:"union_group_openid"`
 	UserOpenID       string          `json:"user_openid"`
-	OpMemberOpenID   string          `json:"op_member_openid"`    // GROUP_ADD/DEL_ROBOT、GROUP_MSG_REJECT：操作成员
+	OpMemberOpenID   string          `json:"op_member_openid"`    // GROUP_ADD/DEL_ROBOT 及群机器人状态事件：操作成员
 	GroupMemberOID   string          `json:"group_member_openid"` // INTERACTION_CREATE 群场景的成员 openid
 	MemberOpenID     string          `json:"member_openid"`       // GROUP_MEMBER_ADD/REMOVE、GROUP_JOIN_REQUEST
 	Timestamp        json.RawMessage `json:"timestamp"`

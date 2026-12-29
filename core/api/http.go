@@ -36,8 +36,10 @@ const (
 	maxAttempts = 3
 	// retryBase 是默认重试退避基数。
 	retryBase = 100 * time.Millisecond
-	// maxRetryAfter 是 429 Retry-After 的默认等待上限（防异常头打挂调用方）。
+	// maxRetryAfter 是 Retry-After 的默认等待上限（防异常头打挂调用方）。
 	maxRetryAfter = 30 * time.Second
+	// maxBackoff 是指数退避的上限，防极大 MaxAttempts 下延迟无限膨胀。
+	maxBackoff = 30 * time.Second
 )
 
 // waitCtx 是 ctx 感知的退避等待：ctx 取消立即返回。
@@ -56,22 +58,29 @@ func waitCtx(ctx context.Context, d time.Duration) error {
 }
 
 // runWithRetry 是统一的重试骨架：fn 返回 retryable=false 立即返回 err；
-// 否则按 retryAfter 或线性退避（base×(attempt-1)）+抖动重试，超上限返回最后一次 err，ctx 取消立即返回。
+// 否则按 retryAfter 或指数退避（base×2^(attempt-2)）+0~20% 抖动重试，超上限返回最后一次 err，ctx 取消立即返回。
 func (c *Client) runWithRetry(ctx context.Context, fn func(attempt int) (retryable bool, retryAfter time.Duration, err error)) error {
 	var lastErr error
 	var retryAfter time.Duration
+	backoff := c.retryBase
 	for attempt := 1; attempt <= c.retryAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if attempt > 1 {
-			delay := c.retryBase * time.Duration(attempt-1)
+			delay := backoff
 			if retryAfter > 0 {
 				// 服务器明确给了等待时长就精确遵守，不加抖动。
 				delay = retryAfter
 			} else {
-				// 自己的线性退避加 0~20% 抖动。
-				delay = withJitter(delay)
+				// 自己的指数退避加 0~20% 抖动。
+				delay = withJitter(backoff)
+				if backoff < maxBackoff {
+					backoff *= 2
+					if backoff > maxBackoff {
+						backoff = maxBackoff
+					}
+				}
 			}
 			if err := c.sleepCtx(ctx, delay); err != nil {
 				return err
@@ -109,8 +118,8 @@ func withJitter(d time.Duration) time.Duration {
 	return d + time.Duration(rand.Int63n(span+1)) // #nosec G404 -- 仅用于退避抖动，非安全用途
 }
 
-// do 发一次带重试的请求：429/网络错误总是重试；5xx 仅对幂等方法重试。
-// 401 单独处理：token 可能已失效，换新 token 后重来一轮（不占普通重试的预算）。
+// do 发一次带重试的请求：仅服务端内部错误（HTTP 5xx / err_code 5xxxxxxx）与传输层错误
+// （幂等请求）按退避重试，429 等其它错误不重试；401 / 40011027 换新 token 后重来一轮。
 func (c *Client) do(ctx context.Context, method, url, tok string, body any) ([]byte, error) {
 	var payload []byte
 	if body != nil {
@@ -122,9 +131,9 @@ func (c *Client) do(ctx context.Context, method, url, tok string, body any) ([]b
 	}
 
 	result, err := c.sendWithRetry(ctx, method, url, tok, payload)
-	// 401 说明请求未被处理：换票后独立重来，与重试上限解耦
-	// （否则调用方把 MaxAttempts 设成 1 就会静默失去「401 重取一次」）。
-	if err != nil && tok != "" && isUnauthorized(err) {
+	// token 失效（HTTP 401 或 err_code=40011027）说明请求未被处理：换票后独立重来，
+	// 与重试上限解耦（否则调用方把 MaxAttempts 设成 1 就会静默失去「换票重取一次」）。
+	if err != nil && tok != "" && shouldReauth(err) {
 		if newTok, ok := c.reauth(ctx); ok {
 			return c.sendWithRetry(ctx, method, url, newTok, payload)
 		}
@@ -149,18 +158,16 @@ func (c *Client) sendWithRetry(ctx context.Context, method, url, tok string, pay
 			}
 			return true, 0, err
 		}
-		if isRetryableStatus(raw.status) {
-			// 非幂等请求（发消息等）不自动重发；需要时显式开 RetryNonIdempotent。
-			if !idempotent && !c.retryNonIdempotent {
-				return false, 0, parseAPIError(raw.body, raw.status)
-			}
-			return true, raw.retryAfter, parseAPIError(raw.body, raw.status)
+		ae := responseAPIError(raw)
+		if ae == nil {
+			result = raw.body
+			return false, 0, nil
 		}
-		if raw.status >= 400 {
-			return false, 0, parseAPIError(raw.body, raw.status)
+		// 官方 2026-12-18 重试策略：仅服务端内部错误可重试；非幂等请求默认不自动重发。
+		if !isRetryableAPIError(ae) || (!idempotent && !c.retryNonIdempotent) {
+			return false, 0, ae
 		}
-		result = raw.body
-		return false, 0, nil
+		return true, raw.retryAfter, ae
 	})
 	if err != nil {
 		return nil, err
@@ -191,10 +198,53 @@ func (c *Client) reauth(ctx context.Context) (string, bool) {
 	return newTok, true
 }
 
-// isUnauthorized 判定错误是否来自平台 401（token 失效/未鉴权）。
-func isUnauthorized(err error) bool {
+// shouldReauth 判定错误是否应换票重试：HTTP 401，或平台 err_code=40011027
+// （AccessToken 无效/过期；官方要求任意 HTTP 状态码下都应刷新凭证后重试）。
+func shouldReauth(err error) bool {
 	var ae *apierr.APIError
-	return errors.As(err, &ae) && ae.HTTP == http.StatusUnauthorized
+	if !errors.As(err, &ae) {
+		return false
+	}
+	return ae.HTTP == http.StatusUnauthorized || ae.IsTokenInvalid()
+}
+
+// responseAPIError 从一次响应判定是否为错误：HTTP 非 2xx，或 2xx 响应体带非 0 err_code
+// （官方 2026-12-18 指南：依据 err_code 判错，不要依据 message）。
+func responseAPIError(raw *httpResult) *apierr.APIError {
+	if raw == nil {
+		return nil
+	}
+	if raw.status >= 400 {
+		return parseAPIError(raw.body, raw.status)
+	}
+	if len(raw.body) == 0 || !bytes.Contains(raw.body, []byte(`"err_code"`)) {
+		return nil
+	}
+	var probe struct {
+		ErrCode *int `json:"err_code"`
+	}
+	if err := json.Unmarshal(raw.body, &probe); err != nil || probe.ErrCode == nil || *probe.ErrCode == 0 {
+		return nil
+	}
+	return parseAPIError(raw.body, raw.status)
+}
+
+// isRetryableAPIError 按官方 2026-12-18 重试策略判定：仅服务端内部错误
+// （err_code 50000000~59999999，或 HTTP 500/502/503/504 网关错误）可自动重试；
+// 429 频控与其余 4xx 均不重试，避免触发平台异常调用处罚。
+func isRetryableAPIError(ae *apierr.APIError) bool {
+	if ae == nil {
+		return false
+	}
+	if ae.IsServerError() {
+		return true
+	}
+	switch ae.HTTP {
+	case http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
 }
 
 // idempotentMethod 判断 HTTP 方法是否幂等（可安全重发）。
@@ -210,7 +260,7 @@ func idempotentMethod(method string) bool {
 type httpResult struct {
 	status     int
 	body       []byte
-	retryAfter time.Duration // 429 响应的 Retry-After（秒），解析不了为 0
+	retryAfter time.Duration // 响应头 Retry-After 解析值（秒）；解析不了为 0
 }
 
 // once 发一次 HTTP 请求并读取响应体。

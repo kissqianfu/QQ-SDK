@@ -21,6 +21,10 @@ const (
 
 	// AtEveryone 是群聊 @全体成员 的占位符；要求群管理员，每群每天限 1 次。
 	AtEveryone = "<qqbot-at-everyone />"
+
+	// maxSuggestPrompts / maxSuggestPromptRunes 是单聊自动建议的平台硬上限。
+	maxSuggestPrompts     = 3
+	maxSuggestPromptRunes = 20
 )
 
 // Kind 是消息内容类型（协议 msg_type 的语义化名字）。
@@ -156,6 +160,8 @@ type Message struct {
 	wakeup bool
 	// forceVerifyImage 为 true 时图片转存失败即报错。
 	forceVerifyImage bool
+	// suggest 是单聊消息的自动建议（最多 3 条、每条最多 20 字）。
+	suggest []string
 }
 
 // MarkdownTemplate 是 Markdown 模板（custom_template_id + params；官方 custom_template_id 为 string）。
@@ -261,6 +267,38 @@ func (m *Message) ForceVerifyImageResource(v bool) *Message {
 // ImageVerifyEnabled 返回是否打开图片转存强校验。
 func (m *Message) ImageVerifyEnabled() bool { return m.forceVerifyImage }
 
+// Suggest 设置自动建议（仅单聊文本/Markdown 消息；最多 3 条、每条不超过 20 字）。
+func (m *Message) Suggest(prompts ...string) *Message {
+	m.suggest = append([]string(nil), prompts...)
+	return m
+}
+
+// SuggestPrompts 返回自动建议（未设置时 nil；返回副本避免外部改动内部状态）。
+func (m *Message) SuggestPrompts() []string {
+	if len(m.suggest) == 0 {
+		return nil
+	}
+	return append([]string(nil), m.suggest...)
+}
+
+// ValidateSuggestPrompts 校验自动建议：最多 3 条、每条非空且不超过 20 字。
+// 供消息构造与流式消息共用；空切片表示未设置。
+func ValidateSuggestPrompts(prompts []string) error {
+	if len(prompts) > maxSuggestPrompts {
+		return fmt.Errorf("send: 自动建议最多 %d 条（当前 %d 条）", maxSuggestPrompts, len(prompts))
+	}
+	for i, p := range prompts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			return fmt.Errorf("send: 第 %d 条自动建议不能为空", i+1)
+		}
+		if n := utf8.RuneCountInString(trimmed); n > maxSuggestPromptRunes {
+			return fmt.Errorf("send: 第 %d 条自动建议 %d 字，最多 %d 字", i+1, n, maxSuggestPromptRunes)
+		}
+	}
+	return nil
+}
+
 // Kind 返回内容类型。
 func (m *Message) Kind() Kind { return m.kind }
 
@@ -312,6 +350,12 @@ func (m *Message) Validate() error {
 	}
 	if m.forceVerifyImage && m.kind != KindMarkdown {
 		return errors.New("send: force_verify_image_resource 仅对 Markdown 消息有效")
+	}
+	if len(m.suggest) > 0 && m.kind != KindText && m.kind != KindMarkdown {
+		return errors.New("send: suggest_prompt 仅支持文本与 Markdown 消息")
+	}
+	if err := ValidateSuggestPrompts(m.suggest); err != nil {
+		return err
 	}
 	if m.seq < 0 {
 		return fmt.Errorf("send: msg_seq 不能为负数（当前 %d）", m.seq)

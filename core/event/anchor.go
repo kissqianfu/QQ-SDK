@@ -37,10 +37,11 @@ func IsMessageType(t Type) bool {
 	return false
 }
 
-// SupportsEventIDReply 报告平台是否允许用 event_id 回复该事件（口径来自官方发送接口文档）。
+// SupportsEventIDReply 报告平台是否允许用 event_id 回复该事件。
+// 口径来自官方发送接口文档（2026-12-18 起群聊支持事件由 GROUP_MSG_RECEIVE 调整为 GROUP_BOT_RECV_SCOPE_CHANGE）。
 func SupportsEventIDReply(t Type) bool {
 	switch t {
-	case InteractionCreate, GroupAddRobot, GroupMsgReceive, C2CMsgReceive, FriendAdd:
+	case InteractionCreate, GroupAddRobot, GroupBotRecvScopeChange, C2CMsgReceive, FriendAdd:
 		return true
 	}
 	return false

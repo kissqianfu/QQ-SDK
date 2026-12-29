@@ -43,13 +43,10 @@ const (
 	GroupMemberRemove Type = "GROUP_MEMBER_REMOVE"
 	// GroupJoinRequest 是用户申请加群（需管理员处理）。
 	GroupJoinRequest Type = "GROUP_JOIN_REQUEST"
-	// GroupMsgReceive 是群消息已接收回执（可作被动回复锚点）。
-	GroupMsgReceive Type = "GROUP_MSG_RECEIVE"
-	// GroupMsgReject 是群消息被拒收/拉黑。
-	GroupMsgReject Type = "GROUP_MSG_REJECT"
 	// GroupBotProactiveMsgChange 是机器人主动消息开关变更。
 	GroupBotProactiveMsgChange Type = "GROUP_BOT_PROACTIVE_MSG_CHANGE"
-	// GroupBotRecvScopeChange 是机器人接收消息范围变更。
+	// GroupBotRecvScopeChange 是机器人接收消息范围变更（2026-12-18 起合并原群聊消息接收开关事件，
+	// 并可作为群消息发送的 event_id 锚点）。
 	GroupBotRecvScopeChange Type = "GROUP_BOT_RECV_SCOPE_CHANGE"
 	// GroupMemberRoleChange 是群成员（机器人）角色变更。
 	GroupMemberRoleChange Type = "GROUP_MEMBER_ROLE_CHANGE"

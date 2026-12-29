@@ -66,7 +66,7 @@ func newClient(t *testing.T, srv *httptest.Server, store token.Store) *Client {
 	return c
 }
 
-// newClientWithRetryNonIdem 构造允许非幂等重试的客户端（429/5xx 重发）。
+// newClientWithRetryNonIdem 构造允许非幂等重试的客户端（服务端 5xx 重发；429 仍不重试）。
 func newClientWithRetryNonIdem(t *testing.T, srv *httptest.Server) *Client {
 	t.Helper()
 	c, err := New(Config{
@@ -341,41 +341,30 @@ func TestRetryOn5xx(t *testing.T) {
 	}
 }
 
-func Test429HonorsRetryAfter(t *testing.T) {
+// 官方 2026-12-18 重试策略：仅服务端内部错误可重试，429 频控不得自动重试。
+func Test429NotRetried(t *testing.T) {
 	attempts := 0
-	var sleeps []time.Duration
 	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/app/getAppAccessToken":
 			writeJSON(w, 200, `{"access_token":"tok","expires_in":7200}`)
 		case "/users/@me":
 			attempts++
-			if attempts == 1 {
-				w.Header().Set("Retry-After", "2")
-				writeJSON(w, 429, `{"code":40034100,"message":"rate limited"}`)
-				return
-			}
-			writeJSON(w, 200, `{"id":"bot","username":"b","bot":true}`)
+			w.Header().Set("Retry-After", "2")
+			writeJSON(w, 429, `{"err_code":40034100,"message":"rate limited"}`)
 		}
 	})
-	c, err := New(Config{
-		AppID: "app", AppSecret: "secret",
-		BaseURL:  srv.URL,
-		TokenURL: srv.URL + "/app/getAppAccessToken",
-		Tokens:   token.NewMemory(),
-		Sleep:    func(d time.Duration) { sleeps = append(sleeps, d) },
-	})
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
+	c := newClient(t, srv, token.NewMemory())
+	_, err := c.Me(context.Background())
+	if err == nil {
+		t.Fatal("429 应返回错误")
 	}
-	if _, err := c.Me(context.Background()); err != nil {
-		t.Fatalf("Me() error = %v", err)
+	var apiErr *apierr.APIError
+	if !errors.As(err, &apiErr) || !apiErr.IsRateLimited() {
+		t.Fatalf("err = %v, want APIError IsRateLimited", err)
 	}
-	if attempts != 2 {
-		t.Fatalf("attempts = %d, want 2 (429 重试)", attempts)
-	}
-	if len(sleeps) != 1 || sleeps[0] != 2*time.Second {
-		t.Fatalf("sleeps = %v, want [2s]（Retry-After）", sleeps)
+	if attempts != 1 {
+		t.Fatalf("attempts = %d, want 1（429 不再自动重试）", attempts)
 	}
 }
 

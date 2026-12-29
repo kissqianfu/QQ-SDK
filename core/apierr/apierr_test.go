@@ -96,3 +96,42 @@ func TestThrottleError(t *testing.T) {
 		t.Fatal("Error() 为空")
 	}
 }
+
+func TestTokenInvalidAndServerError(t *testing.T) {
+	tokErr := &APIError{Code: 40011027}
+	if !tokErr.IsTokenInvalid() || !tokErr.IsAuth() {
+		t.Fatal("40011027 应判为 token 失效且属于鉴权错误")
+	}
+	if (&APIError{Code: 40011028}).IsTokenInvalid() {
+		t.Fatal("40011028 不应判为 token 失效")
+	}
+	for _, code := range []int{50000000, 50015001, 59999999} {
+		if !(&APIError{Code: code}).IsServerError() {
+			t.Errorf("%d 应判为服务端内部错误", code)
+		}
+	}
+	for _, code := range []int{49999999, 60000000, 40034100} {
+		if (&APIError{Code: code}).IsServerError() {
+			t.Errorf("%d 不应判为服务端内部错误", code)
+		}
+	}
+}
+
+func TestRelationAndDailyLimitErrors(t *testing.T) {
+	for _, code := range []int{40011028, 40054004, 40034101, 40011036} {
+		if !(&APIError{Code: code}).IsRelationInvalid() {
+			t.Errorf("%d 应判为关系链失效", code)
+		}
+	}
+	if (&APIError{Code: 40054005}).IsRelationInvalid() {
+		t.Fatal("40054005 不应判为关系链失效")
+	}
+	for _, code := range []int{40034145, 40034146} {
+		if !(&APIError{Code: code}).IsDailyLimitExceeded() {
+			t.Errorf("%d 应判为日上限", code)
+		}
+	}
+	if (&APIError{Code: 40034100}).IsDailyLimitExceeded() {
+		t.Fatal("40034100 不应判为日上限")
+	}
+}

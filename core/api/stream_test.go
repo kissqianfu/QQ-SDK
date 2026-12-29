@@ -269,3 +269,138 @@ func TestStartStreamDefaultsContentType(t *testing.T) {
 			gotBody["content_type"], StreamText)
 	}
 }
+
+// TestStreamSuggestPromptLifecycle 覆盖 2026-12-18 流式自动建议：
+// 状态 11（生成中占位）+ 状态 20（完成并携带 suggest_prompt），带建议时不再发状态 10。
+func TestStreamSuggestPromptLifecycle(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		bodies []map[string]any
+	)
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/users/u1/stream_messages" {
+			http.NotFound(w, r)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		writeJSON(w, 200, `{"id":"stream-1","timestamp":"2026-07-21T10:00:00+08:00"}`)
+	})
+	c := newClient(t, srv, seededToken(t))
+	st, err := c.StartStream(context.Background(), Target{Scene: event.SceneC2C, ID: "u1"}, "正文",
+		StreamConfig{MsgID: "m1", ContentType: StreamMarkdown, SuggestPrompts: []string{"继续展开讲讲", "换个说法"}})
+	if err != nil {
+		t.Fatalf("StartStream() error = %v", err)
+	}
+	if _, err := st.SuggestGenerating(context.Background()); err != nil {
+		t.Fatalf("SuggestGenerating() error = %v", err)
+	}
+	if _, err := st.Finish(context.Background()); err != nil {
+		t.Fatalf("Finish() error = %v", err)
+	}
+	// 状态 20 结束后句柄不可再用。
+	if _, err := st.AppendDelta(context.Background(), "late"); err == nil {
+		t.Fatal("状态 20 结束后 AppendDelta 应报错")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 3 {
+		t.Fatalf("frames = %d, want 3", len(bodies))
+	}
+	if bodies[0]["input_state"].(float64) != 1 {
+		t.Fatalf("首帧 state = %v, want 1", bodies[0]["input_state"])
+	}
+	if bodies[1]["input_state"].(float64) != 11 {
+		t.Fatalf("建议生成中帧 state = %v, want 11", bodies[1]["input_state"])
+	}
+	last := bodies[2]
+	if last["input_state"].(float64) != 20 {
+		t.Fatalf("结束帧 state = %v, want 20（带建议不能发状态 10）", last["input_state"])
+	}
+	if _, has := last["content_raw"]; has {
+		t.Fatalf("状态 20 占位帧不应带 content_raw: %+v", last)
+	}
+	prompts, ok := last["suggest_prompt"].([]any)
+	if !ok || len(prompts) != 2 {
+		t.Fatalf("suggest_prompt = %#v", last["suggest_prompt"])
+	}
+	first, _ := prompts[0].(map[string]any)
+	if first["text"] != "继续展开讲讲" {
+		t.Fatalf("suggest_prompt[0] = %#v", prompts[0])
+	}
+}
+
+// TestStreamFinishWithSuggest 覆盖完成时动态传入自动建议（本地校验失败不发帧）。
+func TestStreamFinishWithSuggest(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		bodies []map[string]any
+	)
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/users/u1/stream_messages" {
+			http.NotFound(w, r)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		writeJSON(w, 200, `{"id":"stream-1","timestamp":"2026-07-21T10:00:00+08:00"}`)
+	})
+	c := newClient(t, srv, seededToken(t))
+	st, err := c.StartStream(context.Background(), Target{Scene: event.SceneC2C, ID: "u1"}, "正文",
+		StreamConfig{MsgID: "m1"})
+	if err != nil {
+		t.Fatalf("StartStream() error = %v", err)
+	}
+	if _, err := st.FinishWithSuggest(context.Background()); err == nil {
+		t.Fatal("FinishWithSuggest(空) 应报错")
+	}
+	if _, err := st.FinishWithSuggest(context.Background(), "a", "b", "c", "d"); err == nil {
+		t.Fatal("FinishWithSuggest(4 条) 应被本地拒绝")
+	}
+	mu.Lock()
+	n := len(bodies)
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("非法建议不应发帧，frames = %d, want 1", n)
+	}
+	if _, err := st.FinishWithSuggest(context.Background(), "继续展开讲讲"); err != nil {
+		t.Fatalf("FinishWithSuggest() error = %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 {
+		t.Fatalf("frames = %d, want 2", len(bodies))
+	}
+	last := bodies[1]
+	if last["input_state"].(float64) != 20 {
+		t.Fatalf("state = %v, want 20", last["input_state"])
+	}
+	prompts, ok := last["suggest_prompt"].([]any)
+	if !ok || len(prompts) != 1 {
+		t.Fatalf("suggest_prompt = %#v", last["suggest_prompt"])
+	}
+}
+
+// TestStartStreamRejectsInvalidSuggestPrompts 覆盖开流前校验自动建议，非法时不触达平台。
+func TestStartStreamRejectsInvalidSuggestPrompts(t *testing.T) {
+	var calls int32
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		writeJSON(w, 200, `{"id":"stream-1"}`)
+	})
+	c := newClient(t, srv, seededToken(t))
+	if _, err := c.StartStream(context.Background(), Target{Scene: event.SceneC2C, ID: "u1"}, "x",
+		StreamConfig{MsgID: "m1", SuggestPrompts: []string{"a", "b", "c", "d"}}); err == nil {
+		t.Fatal("StartStream(4 条建议) 应报错")
+	}
+	if got := atomic.LoadInt32(&calls); got != 0 {
+		t.Fatalf("非法建议仍发出 %d 次请求", got)
+	}
+}

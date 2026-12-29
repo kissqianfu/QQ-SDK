@@ -168,8 +168,8 @@ func TestParseGroupMemberSender(t *testing.T) {
 			wantSender: "m2",
 		},
 		{
-			name:       "GROUP_MSG_REJECT",
-			raw:        `{"id":"EV-R1","op":0,"t":"GROUP_MSG_REJECT","d":{"group_openid":"g1","op_member_openid":"m3"}}`,
+			name:       "GROUP_BOT_RECV_SCOPE_CHANGE",
+			raw:        `{"id":"EV-R1","op":0,"t":"GROUP_BOT_RECV_SCOPE_CHANGE","d":{"group_openid":"g1","op_member_openid":"m3"}}`,
 			wantSender: "m3",
 		},
 	}
@@ -390,8 +390,14 @@ func TestParseGroupBotChange(t *testing.T) {
 		if ev.Timestamp.IsZero() || ev.GroupBotChange == nil || ev.GroupBotChange.OpMemberOpenID != "op1" {
 			t.Fatalf("case %d timestamp/change = %v/%+v", i, ev.Timestamp, ev.GroupBotChange)
 		}
-		if len(ev.ReplyAnchors()) != 0 {
-			t.Fatalf("case %d 控制事件不应有回复锚点", i)
+		// 2026-12-18 起 GROUP_BOT_RECV_SCOPE_CHANGE 承接群消息 event_id 锚点，其余 3 类仍无锚点。
+		anchors := ev.ReplyAnchors()
+		if i == 1 {
+			if len(anchors) != 1 || anchors[0] != (Anchor{AnchorEventID, "EV-P2"}) {
+				t.Fatalf("case %d anchors = %v, want event_id EV-P2", i, anchors)
+			}
+		} else if len(anchors) != 0 {
+			t.Fatalf("case %d 不应有回复锚点: %v", i, anchors)
 		}
 	}
 	ev1, _ := Parse([]byte(raws[0]))

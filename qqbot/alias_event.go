@@ -46,8 +46,6 @@ const (
 	GroupMemberRemove          = event.GroupMemberRemove
 	GroupMemberRoleChange      = event.GroupMemberRoleChange
 	GroupMessageCreate         = event.GroupMessageCreate
-	GroupMsgReceive            = event.GroupMsgReceive
-	GroupMsgReject             = event.GroupMsgReject
 	InteractionCreate          = event.InteractionCreate
 	JoinApplyInvited           = event.JoinApplyInvited
 	JoinApplySelf              = event.JoinApplySelf

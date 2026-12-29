@@ -38,6 +38,9 @@ func (c *Client) Send(ctx context.Context, target Target, msg *send.Message) (*R
 	if err := c.checkContentLen(msg); err != nil {
 		return nil, err
 	}
+	if len(msg.SuggestPrompts()) > 0 && target.Scene != event.SceneC2C {
+		return nil, fmt.Errorf("api: suggest_prompt 仅支持单聊消息")
+	}
 	path, err := messagePath(target)
 	if err != nil {
 		return nil, err
@@ -229,7 +232,24 @@ func buildSendBody(msg *send.Message) map[string]any {
 		// 短形式：只传模板 id。
 		body["keyboard"] = map[string]string{"id": kbID}
 	}
+	if prompts := msg.SuggestPrompts(); len(prompts) > 0 {
+		body["suggest_prompt"] = suggestPromptPayload(prompts)
+	}
 	return body
+}
+
+// suggestPromptItem 是 suggest_prompt 数组元素（官方 SuggestPrompt）。
+type suggestPromptItem struct {
+	Text string `json:"text"`
+}
+
+// suggestPromptPayload 把建议文案转成协议结构；调用方已校验 1~3 条且每条 ≤20 字。
+func suggestPromptPayload(prompts []string) []suggestPromptItem {
+	out := make([]suggestPromptItem, len(prompts))
+	for i, p := range prompts {
+		out[i] = suggestPromptItem{Text: p}
+	}
+	return out
 }
 
 // msgType 把语义类型映射成协议数字（数字只出现在 SDK 内部，业务不接触）。
